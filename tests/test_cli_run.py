@@ -11,9 +11,14 @@ from conftest import git
 WTSH = [sys.executable, "-m", "wtsh"]
 
 
-def wtsh(cwd, *args):
+def wtsh(cwd, *args, timeout=None):
     return subprocess.run(
-        [*WTSH, *args], cwd=cwd, capture_output=True, text=True, stdin=subprocess.DEVNULL
+        [*WTSH, *args],
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        stdin=subprocess.DEVNULL,
+        timeout=timeout,
     )
 
 
@@ -59,7 +64,7 @@ def test_outside_repo_returns_125(tmp_path):
     assert "not inside" in result.stderr
 
 
-def run_on_pty(cwd, args, answer):
+def run_on_pty(cwd, args, answer, before_answer=None):
     """Run wtsh on a terminal, answer its prompt, and return everything it printed."""
     pid, fd = pty.fork()
     if pid == 0:
@@ -78,6 +83,8 @@ def run_on_pty(cwd, args, answer):
             break
         output += chunk
         if not answered and b"[y/N]" in output:
+            if before_answer:
+                before_answer()
             os.write(fd, answer)
             answered = True
     else:
