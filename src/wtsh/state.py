@@ -44,7 +44,7 @@ def name_from_branch(branch: str) -> str:
 
 
 class SessionLock:
-    """A non-blocking flock. Convert between modes only while holding Store.mutex()."""
+    """A flock. Convert between modes only while holding Store.mutex()."""
 
     def __init__(self, path: Path) -> None:
         self._fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
@@ -61,6 +61,12 @@ class SessionLock:
 
     def try_exclusive(self) -> bool:
         return self._try(fcntl.LOCK_EX)
+
+    def wait_shared(self) -> None:
+        fcntl.flock(self._fd, fcntl.LOCK_SH)
+
+    def wait_exclusive(self) -> None:
+        fcntl.flock(self._fd, fcntl.LOCK_EX)
 
     def close(self) -> None:
         if self._fd >= 0:
@@ -112,6 +118,11 @@ class Store:
     def lock(self, name: str) -> SessionLock:
         self._locks.mkdir(parents=True, exist_ok=True)
         return SessionLock(self._locks / f"{name}.lock")
+
+    def setup_lock(self, name: str) -> SessionLock:
+        """Held exclusively while `name` is set up, to tell that apart from a cleanup."""
+        self._locks.mkdir(parents=True, exist_ok=True)
+        return SessionLock(self._locks / f"{name}.setup")
 
     def is_running(self, name: str) -> bool:
         """Check whether a session holds `name`. Call this while holding mutex()."""

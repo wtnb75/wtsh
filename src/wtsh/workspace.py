@@ -44,6 +44,7 @@ class _Opened:
     created: bool = False
     new_record: bool = False
     new_branch: str | None = None
+    setup_lock: SessionLock | None = None
 
 
 def current_record_branch(repo: Repo, store: Store, record: Record) -> str | None:
@@ -66,7 +67,6 @@ def prepare(repo: Repo, store: Store, opts: RunOptions) -> Workspace:
         if (opts.name, opts.from_ref, opts.branch) != (None, None, None):
             raise WtshError("-w cannot be combined with other options")
         return _existing(repo, store, opts.worktree)
-    config = load_config(repo.toplevel)
     if opts.name is not None:
         name = opts.name
     elif opts.branch is not None:
@@ -74,11 +74,46 @@ def prepare(repo: Repo, store: Store, opts: RunOptions) -> Workspace:
     else:
         name = auto_name()
     validate_name(name)
-    with store.mutex():
-        opened = _open(repo, store, name, opts)
-    if opened.created:
-        _set_up(repo, store, opened, config)
+    opened, config = _open_after_setup(repo, store, name, opts)
+    if opened.setup_lock:
+        try:
+            _set_up(repo, store, opened, config)
+        finally:
+            opened.setup_lock.close()
     return opened.workspace
+
+
+def _open_after_setup(
+    repo: Repo, store: Store, name: str, opts: RunOptions
+) -> tuple[_Opened, Config]:
+    """Open `name`, first waiting for as long as another run is setting it up."""
+    while True:
+        config = load_config(repo.toplevel)  # it may have changed during a wait
+        setup = store.setup_lock(name)
+        with store.mutex():
+            # Take the setup lock before anything is created, so that nothing blocks later.
+            if setup.try_exclusive():
+                try:
+                    opened = _open(repo, store, name, opts)
+                except BaseException:
+                    setup.close()
+                    raise
+                if opened.created:
+                    opened.setup_lock = setup
+                else:
+                    setup.close()
+                return opened, config
+            # Shared fails during a setup; it succeeds if only waking waiters are left.
+            in_setup = not setup.try_shared()
+        # Wait without the mutex: the other run needs it to finish.
+        try:
+            if in_setup:
+                print(f"wtsh: waiting for {name} to be set up (Ctrl-C to cancel)", file=sys.stderr)
+                setup.wait_shared()
+            else:
+                setup.wait_exclusive()
+        finally:
+            setup.close()
 
 
 def _existing(repo: Repo, store: Store, worktree: str) -> Workspace:
