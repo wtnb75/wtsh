@@ -18,6 +18,7 @@ dev = ["pytest", "pytest-cov", "ruff"]
 
 [tool.ruff]
 line-length = 100
+extend-exclude = ["docs"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B"]

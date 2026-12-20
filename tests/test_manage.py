@@ -1,0 +1,135 @@
+import os
+
+import pytest
+from conftest import commit, git
+
+from wtsh.cli import main
+from wtsh.git import branch_exists, discover
+from wtsh.manage import list_entries, remove
+from wtsh.state import Store
+from wtsh.workspace import RunOptions, prepare
+
+
+@pytest.fixture
+def store(repo):
+    return Store(discover(repo))
+
+
+def make(repo, store, name, running=False, **opts):
+    ws = prepare(discover(repo), store, RunOptions(name=name, **opts))
+    if not running:
+        ws.lock.close()
+    return ws
+
+
+def rm(repo, store, *names, force=False, delete_branch=False, answer=None):
+    prompt = None if answer is None else lambda message: answer
+    return remove(
+        discover(repo), store, names, force=force, delete_branch=delete_branch, prompt=prompt
+    )
+
+
+def states(repo, store):
+    return {e.name: e.state for e in list_entries(discover(repo), store)}
+
+
+def test_states(repo, store):
+    make(repo, store, "clean")
+    running = make(repo, store, "running", running=True)
+    (make(repo, store, "dirty").path / "f").write_text("x")
+    commit(make(repo, store, "committed").path, "work")
+    git(repo, "worktree", "remove", str(make(repo, store, "branchonly").path))
+    git(repo, "worktree", "remove", str(make(repo, store, "missing").path))
+    git(repo, "branch", "-D", "wtsh/missing")
+    assert states(repo, store) == {
+        "branchonly": "branch-only",
+        "clean": "clean",
+        "committed": "committed",
+        "dirty": "dirty",
+        "missing": "missing",
+        "running": "running",
+    }
+    running.lock.close()
+
+
+def test_list_survives_deleted_directory(repo, store, tmp_path):
+    os.rename(make(repo, store, "a").path, tmp_path / "away")
+    assert states(repo, store) == {"a": "branch-only"}
+
+
+def test_list_output(repo, store, capsys, monkeypatch):
+    monkeypatch.chdir(repo)
+    assert main(["list"]) == 0
+    assert capsys.readouterr().out.split() == ["NAME", "BRANCH", "STATE", "PATH"]
+    ws = make(repo, store, "a")
+    assert main(["list"]) == 0
+    assert capsys.readouterr().out.splitlines()[1].split() == ["a", "wtsh/a", "clean", str(ws.path)]
+
+
+def test_remove_clean(repo, store):
+    ws = make(repo, store, "a")
+    assert rm(repo, store, "a")
+    assert not ws.path.exists()
+    assert not branch_exists(repo, "wtsh/a")
+    assert states(repo, store) == {}
+
+
+def test_remove_keeps_committed_branch(repo, store):
+    commit(make(repo, store, "a").path, "work")
+    assert rm(repo, store, "a")
+    assert states(repo, store) == {"a": "branch-only"}
+
+
+def test_remove_D_deletes_owned_branch_only(repo, store):
+    git(repo, "branch", "feature")
+    commit(make(repo, store, "a").path, "work")
+    make(repo, store, "f", branch="feature")
+    assert rm(repo, store, "a", "f", delete_branch=True)
+    assert not branch_exists(repo, "wtsh/a")
+    assert branch_exists(repo, "feature")
+
+
+def test_remove_branch_only_record(repo, store, capsys):
+    commit(make(repo, store, "a").path, "work")
+    rm(repo, store, "a")
+    assert rm(repo, store, "a")
+    assert branch_exists(repo, "wtsh/a")
+    assert store.load("a") is None
+    assert "-b wtsh/a" in capsys.readouterr().err
+
+
+def test_remove_dirty_needs_force_without_tty(repo, store):
+    ws = make(repo, store, "a")
+    (ws.path / "f").write_text("x")
+    assert not rm(repo, store, "a")
+    assert not rm(repo, store, "a", answer=False)
+    assert ws.path.exists()
+    assert rm(repo, store, "a", force=True)
+    assert not ws.path.exists()
+
+
+def test_remove_running_fails_even_with_force(repo, store):
+    ws = make(repo, store, "a", running=True)
+    assert not rm(repo, store, "a", force=True)
+    assert ws.path.exists()
+    ws.lock.close()
+
+
+def test_remove_continues_after_unknown_name(repo, store):
+    ws = make(repo, store, "a")
+    assert not rm(repo, store, "nope", "../x", "a")
+    assert not ws.path.exists()
+
+
+def test_remove_detached_commit_needs_force(repo, store):
+    ws = make(repo, store, "a")
+    git(ws.path, "switch", "--detach")
+    commit(ws.path, "work")
+    assert not rm(repo, store, "a", answer=True)
+    assert ws.path.exists()
+    assert rm(repo, store, "a", force=True)
+
+
+def test_remove_from_cli_returns_125_on_failure(repo, monkeypatch):
+    monkeypatch.chdir(repo)
+    assert main(["remove", "nope"]) == 125

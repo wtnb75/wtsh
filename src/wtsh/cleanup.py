@@ -4,8 +4,15 @@ import sys
 import termios
 from collections.abc import Callable
 
-from .git import Repo, current_branch, git, has_unreachable_commits, in_progress, is_ancestor
-from .git import is_dirty
+from .git import (
+    Repo,
+    current_branch,
+    git,
+    has_unreachable_commits,
+    in_progress,
+    is_ancestor,
+    is_dirty,
+)
 from .state import Record, Store
 from .workspace import Workspace, current_record_branch
 

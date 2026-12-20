@@ -94,9 +94,7 @@ def run_setup(dst: Path, commands: Sequence[str], env: Mapping[str, str]) -> Non
 def child_env(
     base: Mapping[str, str], *, name: str | None, path: Path, root: Path, branch: str | None
 ) -> dict[str, str]:
-    env = {
-        k: v for k, v in base.items() if not k.startswith("WTSH_") and k not in GIT_LOCAL_VARS
-    }
+    env = {k: v for k, v in base.items() if not k.startswith("WTSH_") and k not in GIT_LOCAL_VARS}
     values = {"WTSH_NAME": name, "WTSH_PATH": path, "WTSH_ROOT": root, "WTSH_BRANCH": branch}
     env.update({k: str(v) for k, v in values.items() if v is not None})
     return env
