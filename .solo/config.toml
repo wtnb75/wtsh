@@ -1,0 +1,22 @@
+[project]
+id_prefix = "B"
+backlog_dir = "docs/backlog"
+
+[docs]
+language = "ja"
+
+[commands]
+build = "uv build"
+test = "task test"
+lint = "task lint"
+
+[loop]
+max_items = 10
+max_open_prs = 3
+max_consecutive_failures = 3
+min_remaining_5h = 20
+min_remaining_weekly = 20
+merge_method = "squash"
+merge = "auto"
+update_wiki = false
+require_ci = "auto"
