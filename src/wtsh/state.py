@@ -44,7 +44,11 @@ def name_from_branch(branch: str) -> str:
 
 
 class SessionLock:
-    """A flock. Convert between modes only while holding Store.mutex()."""
+    """A flock. Convert between modes only while holding Store.mutex().
+
+    The exception is waiting out woken waiters on a setup lock: nothing is done under the
+    converted lock, which is closed right away.
+    """
 
     def __init__(self, path: Path) -> None:
         self._fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
@@ -67,6 +71,15 @@ class SessionLock:
 
     def wait_exclusive(self) -> None:
         fcntl.flock(self._fd, fcntl.LOCK_EX)
+
+    def mark_unfinished(self, unfinished: bool) -> None:
+        """Record in a setup lock file whether its worktree may be half set up."""
+        os.ftruncate(self._fd, 0)
+        if unfinished:
+            os.pwrite(self._fd, b"unfinished", 0)
+
+    def is_unfinished(self) -> bool:
+        return os.fstat(self._fd).st_size > 0
 
     def close(self) -> None:
         if self._fd >= 0:

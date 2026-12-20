@@ -92,6 +92,31 @@ def test_waiting_run_starts_over_when_the_setup_fails(repo, tmp_path, start):
     assert (tmp_path / "setups").read_text() == "x\nx\n"
 
 
+def test_waiting_run_fails_when_the_setup_is_killed(repo, tmp_path, start):
+    slow_setup(repo, tmp_path)
+    first, _ = start("first", "true")
+    wait_for((tmp_path / "started").exists)
+    second, err = start("second", "echo ran")
+    wait_for(lambda: WAITING in err.read_text())
+    os.killpg(first.pid, signal.SIGKILL)
+    out, _ = second.communicate(timeout=20)
+    assert (second.returncode, out) == (125, "")
+    assert "setup of a did not finish" in err.read_text()
+
+
+def test_waiting_run_fails_when_the_rollback_fails(repo, tmp_path, start):
+    slow_setup(repo, tmp_path, then='git worktree lock "$PWD"; exit 1')
+    first, _ = start("first", "true")
+    wait_for((tmp_path / "started").exists)
+    second, err = start("second", "echo ran")
+    wait_for(lambda: WAITING in err.read_text())
+    (tmp_path / "go").touch()
+    out, _ = second.communicate(timeout=20)
+    assert first.wait(timeout=20) == 125
+    assert (second.returncode, out) == (125, "")
+    assert "setup of a did not finish" in err.read_text()
+
+
 def test_sigint_stops_the_waiting_run_only(repo, tmp_path, start):
     slow_setup(repo, tmp_path)
     first, _ = start("first", "cat marker")
