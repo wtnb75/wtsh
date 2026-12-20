@@ -1,0 +1,79 @@
+import pytest
+from conftest import commit, git
+
+from wtsh.errors import WtshError
+from wtsh.git import (
+    current_branch,
+    discover,
+    find_renamed,
+    has_unreachable_commits,
+    in_progress,
+    is_ancestor,
+    is_dirty,
+    list_worktrees,
+)
+
+
+def test_discover_from_linked_worktree(repo, tmp_path):
+    git(repo, "worktree", "add", "-b", "x", str(tmp_path / "wt"))
+    found = discover(tmp_path / "wt")
+    assert found.toplevel == (tmp_path / "wt").resolve()
+    assert found.main_worktree == repo
+    assert found.common_dir == repo / ".git"
+
+
+def test_discover_ignores_git_env(repo, monkeypatch, tmp_path):
+    monkeypatch.setenv("GIT_DIR", str(tmp_path / "nowhere"))
+    assert discover(repo).toplevel == repo
+
+
+@pytest.mark.parametrize("setup", [None, ["init", "--bare"], ["init"]])
+def test_discover_rejects_unusable(tmp_path, setup):
+    if setup:
+        git(tmp_path, *setup)
+    with pytest.raises(WtshError):
+        discover(tmp_path)
+
+
+def test_list_worktrees(repo, tmp_path):
+    git(repo, "worktree", "add", "--detach", str(tmp_path / "a b"))
+    main, other = list_worktrees(repo)
+    assert (main.path, main.branch) == (repo, "main")
+    assert (other.path.name, other.branch, other.locked) == ("a b", None, False)
+    assert current_branch(repo) == "main"
+    assert current_branch(other.path) is None
+
+
+def test_untracked_is_dirty_even_if_hidden_by_config(repo):
+    git(repo, "config", "status.showUntrackedFiles", "no")
+    assert not is_dirty(repo)
+    (repo / "new").write_text("x")
+    assert is_dirty(repo)
+
+
+def test_in_progress(repo):
+    assert not in_progress(repo)
+    (repo / ".git" / "MERGE_HEAD").write_text(git(repo, "rev-parse", "HEAD") + "\n")
+    assert in_progress(repo)
+
+
+def test_detached_commit_is_unreachable(repo):
+    git(repo, "switch", "--detach")
+    assert not has_unreachable_commits(repo)
+    commit(repo, "a")
+    assert has_unreachable_commits(repo)
+
+
+def test_is_ancestor(repo):
+    git(repo, "branch", "old")
+    commit(repo, "a")
+    assert is_ancestor(repo, "old", "main")
+    assert not is_ancestor(repo, "main", "old")
+
+
+def test_find_renamed_follows_chain(repo):
+    git(repo, "branch", "a")
+    git(repo, "branch", "-m", "a", "b")
+    git(repo, "branch", "-m", "b", "c")
+    assert find_renamed(repo, "a") == "c"
+    assert find_renamed(repo, "zzz") is None
