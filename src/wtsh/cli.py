@@ -1,6 +1,7 @@
 """Command line interface."""
 
 import argparse
+import json
 import os
 import sys
 from collections.abc import Sequence
@@ -36,7 +37,14 @@ def _parser() -> _Parser:
     run.add_argument("--from", dest="from_ref", metavar="REF", help="start point of a new branch")
     run.add_argument("-b", dest="branch", help="use (or create) BRANCH")
     run.add_argument("-w", dest="worktree", metavar="PATH", help="run in an existing worktree")
-    commands.add_parser("list", help="list the worktrees wtsh manages")
+    list_cmd = commands.add_parser("list", help="list the worktrees wtsh manages")
+    list_cmd.add_argument(
+        "--format",
+        dest="format",
+        choices=["table", "json"],
+        default="table",
+        help="output format (default: table)",
+    )
     rm = commands.add_parser("remove", help="remove worktrees")
     rm.add_argument("names", nargs="+", metavar="NAME")
     rm.add_argument("-f", dest="force", action="store_true", help="discard uncommitted work")
@@ -46,9 +54,25 @@ def _parser() -> _Parser:
     return parser
 
 
-def _list(repo: Repo, store: Store) -> None:
+def _list(repo: Repo, store: Store, fmt: str = "table") -> None:
+    entries = list_entries(repo, store)
+    if fmt == "json":
+        print(
+            json.dumps(
+                [
+                    {
+                        "name": e.name,
+                        "branch": e.branch,
+                        "state": e.state,
+                        "path": str(e.path) if e.path is not None else None,
+                    }
+                    for e in entries
+                ]
+            )
+        )
+        return
     rows = [("NAME", "BRANCH", "STATE", "PATH")]
-    for e in list_entries(repo, store):
+    for e in entries:
         rows.append((e.name, e.branch, e.state, str(e.path or "-")))
     widths = [max(len(row[i]) for row in rows) for i in range(3)]
     for row in rows:
@@ -91,7 +115,7 @@ def main(argv: list[str] | None = None) -> int:
         repo = discover(Path.cwd())
         store = Store(repo)
         if args.command == "list":
-            _list(repo, store)
+            _list(repo, store, args.format)
             return 0
         if args.command == "remove":
             ok = remove(
