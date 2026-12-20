@@ -12,6 +12,7 @@ from .errors import WtshError
 from .git import Repo, current_branch, discover
 from .manage import list_entries, remove
 from .runner import run_child, start_dir
+from .signals import Terminated
 from .state import Store
 from .workspace import RunOptions, prepare
 
@@ -107,6 +108,8 @@ def main(argv: list[str] | None = None) -> int:
     except (WtshError, OSError) as e:
         note(str(e))
         return ERROR_EXIT
+    except Terminated as e:
+        return 128 + e.signum
     except KeyboardInterrupt:
         return 130
 

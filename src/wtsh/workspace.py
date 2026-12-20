@@ -7,7 +7,16 @@ from pathlib import Path
 
 from .config import Config, child_env, copy_files, load_config, run_setup
 from .errors import WtshError
-from .git import Repo, branch_exists, current_branch, find_renamed, git, list_worktrees, rev_parse
+from .git import (
+    Repo,
+    branch_exists,
+    current_branch,
+    git,
+    list_worktrees,
+    rev_parse,
+    was_renamed_from,
+)
+from .signals import interruptible, uninterrupted
 from .state import Record, SessionLock, Store, auto_name, name_from_branch, validate_name
 
 WORKTREE_DIR = ".wtsh"
@@ -44,11 +53,12 @@ def current_record_branch(repo: Repo, store: Store, record: Record) -> str | Non
     path = store.find_worktree(record.name)
     if path is None or not path.is_dir():
         return None
-    renamed = find_renamed(repo.main_worktree, record.branch)
-    if renamed:
-        record.branch = renamed
-        store.save(record)
-    return renamed
+    current = current_branch(path)
+    if current is None or not was_renamed_from(repo.main_worktree, current, record.branch):
+        return None
+    record.branch = current
+    store.save(record)
+    return current
 
 
 def prepare(repo: Repo, store: Store, opts: RunOptions) -> Workspace:
@@ -198,19 +208,21 @@ def _hint_remote_branch(repo: Repo, branch: str) -> None:
 
 def _set_up(repo: Repo, store: Store, opened: _Opened, config: Config) -> None:
     ws = opened.workspace
-    try:
-        copy_files(repo.toplevel, ws.path, config)
-        env = child_env(
-            os.environ,
-            name=ws.name,
-            path=ws.path,
-            root=repo.toplevel,
-            branch=current_branch(ws.path),
-        )
-        run_setup(ws.path, config.setup, env)
-    except BaseException:
-        _roll_back(repo, store, opened)
-        raise
+    with interruptible():
+        try:
+            copy_files(repo.toplevel, ws.path, config)
+            env = child_env(
+                os.environ,
+                name=ws.name,
+                path=ws.path,
+                root=repo.toplevel,
+                branch=current_branch(ws.path),
+            )
+            run_setup(ws.path, config.setup, env)
+        except BaseException:
+            with uninterrupted():
+                _roll_back(repo, store, opened)
+            raise
     with store.mutex():
         _shared(ws.lock, ws.name)
 

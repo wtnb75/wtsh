@@ -5,12 +5,12 @@ from wtsh.errors import WtshError
 from wtsh.git import (
     current_branch,
     discover,
-    find_renamed,
     has_unreachable_commits,
     in_progress,
     is_ancestor,
     is_dirty,
     list_worktrees,
+    was_renamed_from,
 )
 
 
@@ -71,9 +71,9 @@ def test_is_ancestor(repo):
     assert not is_ancestor(repo, "main", "old")
 
 
-def test_find_renamed_follows_chain(repo):
+def test_was_renamed_from_follows_chain(repo):
     git(repo, "branch", "a")
     git(repo, "branch", "-m", "a", "b")
     git(repo, "branch", "-m", "b", "c")
-    assert find_renamed(repo, "a") == "c"
-    assert find_renamed(repo, "zzz") is None
+    assert was_renamed_from(repo, "c", "a")
+    assert not was_renamed_from(repo, "main", "a")

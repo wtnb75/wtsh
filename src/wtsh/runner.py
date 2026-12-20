@@ -1,5 +1,6 @@
 """Run the user's command, handling signals and the terminal."""
 
+import fcntl
 import os
 import signal
 import subprocess
@@ -36,7 +37,7 @@ def _save_terminal():
         # A background wtsh must not touch a terminal that belongs to someone else.
         if not os.isatty(fd) or os.tcgetpgrp(fd) != os.getpgrp():
             return None
-        return fd, termios.tcgetattr(fd)
+        return fd, termios.tcgetattr(fd), fcntl.fcntl(fd, fcntl.F_GETFL)
     except (OSError, ValueError, termios.error):
         return None
 
@@ -44,13 +45,14 @@ def _save_terminal():
 def _restore_terminal(saved) -> None:
     if saved is None:
         return
-    fd, attributes = saved
+    fd, attributes, flags = saved
     # A job-control shell takes the terminal for itself and keeps it if it is killed.
     previous = signal.signal(signal.SIGTTOU, signal.SIG_IGN)
     try:
         if os.tcgetpgrp(fd) != os.getpgrp():
             os.tcsetpgrp(fd, os.getpgrp())
         termios.tcsetattr(fd, termios.TCSADRAIN, attributes)
+        fcntl.fcntl(fd, fcntl.F_SETFL, flags)  # e.g. O_NONBLOCK left behind
     except (OSError, termios.error):
         pass
     finally:

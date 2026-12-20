@@ -132,12 +132,8 @@ def is_ancestor(cwd: Path, a: str, b: str) -> bool:
     return git(cwd, "merge-base", "--is-ancestor", a, b, check=False).returncode == 0
 
 
-def find_renamed(cwd: Path, old: str) -> str | None:
-    """Return the branch that was renamed from `old`, according to the branch reflogs."""
+def was_renamed_from(cwd: Path, branch: str, old: str) -> bool:
+    """Whether the reflog of `branch` records that it used to be called `old`."""
     prefix = f"Branch: renamed refs/heads/{old} to "
-    heads = _output(cwd, "for-each-ref", "--format=%(refname:short)", "refs/heads")
-    for branch in heads.splitlines():
-        log = git(cwd, "log", "-g", "--format=%gs", f"refs/heads/{branch}", "--", check=False)
-        if any(line.startswith(prefix) for line in log.stdout.splitlines()):
-            return branch
-    return None
+    log = git(cwd, "log", "-g", "--format=%gs", f"refs/heads/{branch}", "--", check=False)
+    return any(line.startswith(prefix) for line in log.stdout.splitlines())
