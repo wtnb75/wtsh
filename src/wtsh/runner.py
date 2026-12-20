@@ -1,0 +1,96 @@
+"""Run the user's command, handling signals and the terminal."""
+
+import fcntl
+import os
+import signal
+import subprocess
+import sys
+import termios
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+from .errors import WtshError
+
+# The terminal delivers these to the child too, so wtsh only has to survive them.
+_WAITED_OUT = (signal.SIGINT, signal.SIGQUIT)
+_FORWARDED = (signal.SIGTERM, signal.SIGHUP)
+
+
+@dataclass(frozen=True)
+class ChildResult:
+    code: int
+    interrupted: bool
+
+
+def start_dir(repo_toplevel: Path, cwd: Path, workspace: Path) -> Path:
+    if cwd.is_relative_to(repo_toplevel):
+        candidate = workspace / cwd.relative_to(repo_toplevel)
+        if candidate.is_dir():
+            return candidate
+    return workspace
+
+
+def _save_terminal():
+    try:
+        fd = sys.stdin.fileno()
+        # A background wtsh must not touch a terminal that belongs to someone else.
+        if not os.isatty(fd) or os.tcgetpgrp(fd) != os.getpgrp():
+            return None
+        return fd, termios.tcgetattr(fd), fcntl.fcntl(fd, fcntl.F_GETFL)
+    except (OSError, ValueError, termios.error):
+        return None
+
+
+def _restore_terminal(saved) -> None:
+    if saved is None:
+        return
+    fd, attributes, flags = saved
+    # A job-control shell takes the terminal for itself and keeps it if it is killed.
+    previous = signal.signal(signal.SIGTTOU, signal.SIG_IGN)
+    try:
+        if os.tcgetpgrp(fd) != os.getpgrp():
+            os.tcsetpgrp(fd, os.getpgrp())
+        termios.tcsetattr(fd, termios.TCSADRAIN, attributes)
+        fcntl.fcntl(fd, fcntl.F_SETFL, flags)  # e.g. O_NONBLOCK left behind
+    except (OSError, termios.error):
+        pass
+    finally:
+        signal.signal(signal.SIGTTOU, previous)
+
+
+def run_child(argv: Sequence[str], cwd: Path, env: Mapping[str, str]) -> ChildResult:
+    process: subprocess.Popen | None = None
+    received: list[int] = []
+
+    def wait_out(signum, frame):
+        pass
+
+    def forward(signum, frame):
+        received.append(signum)
+        if process is not None:
+            process.send_signal(signum)
+
+    previous = {}
+    handlers = {**dict.fromkeys(_WAITED_OUT, wait_out), **dict.fromkeys(_FORWARDED, forward)}
+    saved = _save_terminal()
+    try:
+        for signum, handler in handlers.items():
+            # An ignored signal stays ignored, for wtsh and for the child.
+            if signal.getsignal(signum) != signal.SIG_IGN:
+                previous[signum] = signal.signal(signum, handler)
+        try:
+            process = subprocess.Popen(list(argv), cwd=cwd, env=dict(env))
+        except FileNotFoundError:
+            print(f"wtsh: command not found: {argv[0]}", file=sys.stderr)
+            return ChildResult(127, bool(received))
+        except OSError as e:
+            raise WtshError(f"cannot run {argv[0]}: {e}") from e
+        for signum in list(received):  # arrived before the child existed
+            process.send_signal(signum)
+        code = process.wait()
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
+        _restore_terminal(saved)
+    return ChildResult(128 - code if code < 0 else code, bool(received))
