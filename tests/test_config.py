@@ -21,12 +21,29 @@ def test_load_config(tmp_path):
         "cpy = []",
         "copy = ['/etc/passwd']",
         "copy = ['../x']",
+        "copy = ['**a']",
+        "copy = ['a/**b']",
+        "copy = ['**/a/**b']",
     ],
 )
 def test_invalid_config(tmp_path, text):
     (tmp_path / ".wtsh.toml").write_text(text)
     with pytest.raises(WtshError):
         load_config(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "copy = ['**/a']",
+        "copy = ['a/**/b']",
+        "copy = ['**']",
+        "copy = ['a/b']",
+    ],
+)
+def test_valid_glob_config(tmp_path, text):
+    (tmp_path / ".wtsh.toml").write_text(text)
+    load_config(tmp_path)  # must not raise
 
 
 @pytest.fixture

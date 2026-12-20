@@ -39,6 +39,12 @@ def load_config(root: Path) -> Config:
         path = PurePosixPath(pattern)
         if not path.parts or path.is_absolute() or ".." in path.parts:
             raise WtshError(f"{CONFIG_FILE}: copy must stay inside the repository: {pattern!r}")
+        for part in path.parts:
+            if "**" in part and part != "**":
+                raise WtshError(
+                    f"{CONFIG_FILE}: copy glob must not contain ** "
+                    f"except as a whole path element: {pattern!r}"
+                )
     return Config(copy=tuple(data.get("copy", ())), setup=tuple(data.get("setup", ())))
 
 

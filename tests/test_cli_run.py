@@ -101,3 +101,26 @@ def test_prompt_after_child_killed_holding_tty(repo):
     output = run_on_pty(repo, ["run", "-n", "a", "--", sys.executable, "-c", script], b"n\n")
     assert b"[y/N]" in output
     assert (repo / ".wtsh" / "a" / "f").exists()
+
+
+def test_invalid_glob_creates_nothing_and_errors_125(repo):
+    (repo / ".wtsh.toml").write_text('copy = ["**a"]\n')
+    result = wtsh(repo, "run", "-n", "a", "--", "true")
+    assert result.returncode == 125
+    assert "**a" in result.stderr
+    assert "wtsh:" in result.stderr
+    assert not (repo / ".wtsh" / "a").exists()
+    check = subprocess.run(
+        ["git", "show-ref", "--verify", "--quiet", "refs/heads/wtsh/a"], cwd=repo
+    )
+    assert check.returncode != 0
+
+
+def test_double_star_as_whole_element_copies(repo):
+    (repo / ".env").write_text("secret")
+    git(repo, "add", ".env")
+    git(repo, "commit", "-m", "env")
+    (repo / ".wtsh.toml").write_text('copy = ["**/a"]\n')
+    result = wtsh(repo, "run", "-n", "a", "--", "true")
+    assert result.returncode == 0
+    assert not (repo / ".wtsh" / "a").exists()
