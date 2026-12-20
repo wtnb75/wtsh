@@ -15,7 +15,7 @@ uv tool install git+https://github.com/wtnb75/wtsh
 ```sh
 wtsh run -- bash                 # new worktree under .wtsh/, removed afterwards if unused
 wtsh run -n fix-login -- claude  # named worktree; run it again to resume
-wtsh list                        # show the worktrees wtsh manages
+wtsh list                        # show the worktrees wtsh manages (--format json for JSON)
 wtsh remove fix-login            # remove one (-f discards changes, -D deletes its branch)
 ```
 

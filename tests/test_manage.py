@@ -1,3 +1,4 @@
+import json
 import os
 
 import pytest
@@ -64,6 +65,22 @@ def test_list_output(repo, store, capsys, monkeypatch):
     ws = make(repo, store, "a")
     assert main(["list"]) == 0
     assert capsys.readouterr().out.splitlines()[1].split() == ["a", "wtsh/a", "clean", str(ws.path)]
+
+
+def test_list_output_json(repo, store, capsys, monkeypatch):
+    monkeypatch.chdir(repo)
+    assert main(["list", "--format", "json"]) == 0
+    assert json.loads(capsys.readouterr().out) == []
+    ws = make(repo, store, "a")
+    assert main(["list", "--format", "json"]) == 0
+    assert json.loads(capsys.readouterr().out) == [
+        {
+            "name": "a",
+            "branch": "wtsh/a",
+            "state": "clean",
+            "path": str(ws.path),
+        }
+    ]
 
 
 def test_remove_clean(repo, store):
