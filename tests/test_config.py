@@ -1,0 +1,101 @@
+import os
+
+import pytest
+
+from wtsh.config import Config, child_env, copy_files, load_config, run_setup
+from wtsh.errors import WtshError
+
+
+def test_load_config(tmp_path):
+    assert load_config(tmp_path) == Config()
+    (tmp_path / ".wtsh.toml").write_text('copy = [".env"]\nsetup = ["true"]\n')
+    assert load_config(tmp_path) == Config(copy=(".env",), setup=("true",))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "copy = ",
+        "copy = 'a'",
+        "setup = [1]",
+        "cpy = []",
+        "copy = ['/etc/passwd']",
+        "copy = ['../x']",
+    ],
+)
+def test_invalid_config(tmp_path, text):
+    (tmp_path / ".wtsh.toml").write_text(text)
+    with pytest.raises(WtshError):
+        load_config(tmp_path)
+
+
+@pytest.fixture
+def dirs(tmp_path):
+    src, dst = tmp_path / "src", tmp_path / "dst"
+    src.mkdir()
+    dst.mkdir()
+    return src, dst
+
+
+def test_copy_keeps_existing_and_copies_nested(dirs):
+    src, dst = dirs
+    (src / ".env").write_text("new")
+    (dst / ".env").write_text("old")
+    (src / "conf").mkdir()
+    (src / "conf" / "a b.txt").write_text("nested")
+    (src / "link").symlink_to("conf/a b.txt")
+    copy_files(src, dst, Config(copy=(".env", "conf", "link", "missing")))
+    assert (dst / ".env").read_text() == "old"
+    assert (dst / "conf" / "a b.txt").read_text() == "nested"
+    assert os.readlink(dst / "link") == "conf/a b.txt"
+
+
+def test_copy_skips_git_and_wtsh(dirs):
+    src, dst = dirs
+    for d in (".git", ".wtsh/a", "sub"):
+        (src / d).mkdir(parents=True)
+        (src / d / ".env").write_text("x")
+    copy_files(src, dst, Config(copy=("**/.env", ".git", ".wtsh")))
+    assert (dst / "sub" / ".env").exists()
+    assert not (dst / ".git").exists()
+    assert not (dst / ".wtsh").exists()
+
+
+def test_copy_refuses_escaping_parent(dirs, tmp_path):
+    src, dst = dirs
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (src / "conf").mkdir()
+    (src / "conf" / "x").write_text("x")
+    (dst / "conf").symlink_to(outside)
+    with pytest.raises(WtshError):
+        copy_files(src, dst, Config(copy=("conf/x",)))
+    assert not (outside / "x").exists()
+
+
+def test_worktreeinclude_copies_only_ignored(repo, tmp_path):
+    dst = tmp_path / "dst"
+    dst.mkdir()
+    (repo / ".gitignore").write_text("*.env\n")
+    (repo / ".worktreeinclude").write_text("*.env\nnotes.txt\n")
+    for name in ("a.env", "日本語.env", "notes.txt"):
+        (repo / name).write_text(name)
+    copy_files(repo, dst, Config())
+    assert sorted(p.name for p in dst.iterdir()) == ["a.env", "日本語.env"]
+
+
+def test_setup_runs_in_order_and_stops(tmp_path):
+    with pytest.raises(WtshError):
+        run_setup(tmp_path, ["echo 1 >> log", "false", "echo 2 >> log"], os.environ)
+    assert (tmp_path / "log").read_text() == "1\n"
+
+
+def test_nested_env_is_replaced(tmp_path):
+    env = child_env(
+        {"WTSH_NAME": "outer", "WTSH_BRANCH": "o", "GIT_DIR": "/x", "GIT_INDEX_FILE": "/y"},
+        name=None,
+        path=tmp_path,
+        root=tmp_path,
+        branch=None,
+    )
+    assert env == {"WTSH_PATH": str(tmp_path), "WTSH_ROOT": str(tmp_path)}
