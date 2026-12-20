@@ -71,7 +71,9 @@ AI エージェントを、隔離した作業場所 (git worktree) で動かす�
 
 ## 作成と準備
 
-- worktree の場所: `<メイン worktree の親>/<リポジトリ名>.wtsh/<名前>/`
+- worktree の場所: `<メイン worktree のルート>/.wtsh/<名前>/`。サブディレクトリや別の worktree から実行しても同じ
+- `.git/info/exclude` に `/.wtsh/` がなければ追加する (`.gitignore` は変更しない)
+- `.wtsh/` はコピーの対象にしない
 - 設定: コマンドを実行した worktree のルートにある `.wtsh.toml`
 
 ```toml
@@ -87,7 +89,7 @@ setup = ["pnpm install"]           # run with `sh -c`, in order
 
 ## コマンドの実行
 
-- 開始ディレクトリ: `wtsh` を実行したのと同じ相対位置。なければ worktree のルート
+- 開始ディレクトリ: 呼び出し元の worktree ルートから見た相対位置と同じ場所。新しい worktree になければそのルート
 - 環境変数: `WTSH_NAME`、`WTSH_PATH` (worktree)、`WTSH_ROOT` (呼び出し元の worktree)、`WTSH_BRANCH`。`-w` で管理外の worktree を使う場合、`WTSH_NAME` は設定しない
 - 端末の入出力はそのまま子プロセスに渡す
 - 子プロセスの起動前に端末の設定 (termios) を保存し、終了後に戻す (エージェントが raw モードのまま落ちても y/n に答えられるように)
@@ -136,6 +138,8 @@ setup = ["pnpm install"]           # run with `sh -c`, in order
 ## 既知の制約
 
 - `.gitignore` 対象のファイルは、後片付けで確認なしに消える
+- worktree がリポジトリ内にあるため、元の作業ツリーで検索やテストをすると `.wtsh/` の中まで拾うことがある。親ディレクトリの設定を探すツールは、元のリポジトリの設定を読むことがある
+- 元の作業ツリーでの `git clean -ff` に `-x` を付けると `.wtsh/` の worktree も消える
 - `.gitignore` にないファイルをコピーすると、未コミットの変更とみなされ、毎回 y/n を聞かれる
 - 管理下の worktree で `-w` の `run` が最後に終了した場合、変更がなくても worktree は残る
 - `.wtsh.toml` の `setup` はそのまま実行される。信頼できないリポジトリでは使わない
