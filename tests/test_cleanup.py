@@ -1,0 +1,132 @@
+import pytest
+from conftest import commit, git
+
+from wtsh.cleanup import cleanup
+from wtsh.git import branch_exists, discover
+from wtsh.state import Store
+from wtsh.workspace import RunOptions, prepare
+
+
+@pytest.fixture
+def store(repo):
+    return Store(discover(repo))
+
+
+def start(repo, store, **opts):
+    return prepare(discover(repo), store, RunOptions(**(opts or {"name": "a"})))
+
+
+def finish(repo, store, ws, answer=None):
+    asked = []
+
+    def prompt(message):
+        asked.append(message)
+        return answer
+
+    cleanup(discover(repo), store, ws, None if answer is None else prompt)
+    return asked
+
+
+def test_clean_removes_worktree_and_branch(repo, store):
+    ws = start(repo, store)
+    finish(repo, store, ws)
+    assert not ws.path.exists()
+    assert not branch_exists(repo, "wtsh/a")
+    assert store.load("a") is None
+    assert not store.is_running("a")
+
+
+def test_commits_keep_branch(repo, store, capsys):
+    ws = start(repo, store)
+    commit(ws.path, "work")
+    finish(repo, store, ws)
+    assert not ws.path.exists()
+    assert branch_exists(repo, "wtsh/a")
+    assert store.load("a")
+    assert "wtsh run -n a" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("answer", [None, False])
+def test_dirty_is_kept_without_yes(repo, store, answer):
+    ws = start(repo, store)
+    (ws.path / "f").write_text("x")
+    finish(repo, store, ws, answer)
+    assert (ws.path / "f").exists()
+
+
+def test_dirty_yes_removes_but_keeps_committed_branch(repo, store):
+    ws = start(repo, store)
+    commit(ws.path, "work")
+    (ws.path / "f").write_text("x")
+    assert len(finish(repo, store, ws, True)) == 1
+    assert not ws.path.exists()
+    assert branch_exists(repo, "wtsh/a")
+
+
+def test_detached_commit_is_kept(repo, store):
+    ws = start(repo, store)
+    git(ws.path, "switch", "--detach")
+    commit(ws.path, "work")
+    assert finish(repo, store, ws, True) == []
+    assert ws.path.exists()
+
+
+def test_rebase_in_progress_asks(repo, store):
+    ws = start(repo, store)
+    admin = git(ws.path, "rev-parse", "--absolute-git-dir")
+    head = git(ws.path, "rev-parse", "HEAD")
+    with open(f"{admin}/MERGE_HEAD", "w") as f:
+        f.write(head + "\n")
+    assert len(finish(repo, store, ws, False)) == 1
+    assert ws.path.exists()
+
+
+def test_renamed_branch_is_deleted_when_unused(repo, store):
+    ws = start(repo, store)
+    git(ws.path, "branch", "-m", "renamed")
+    finish(repo, store, ws)
+    assert not branch_exists(repo, "renamed")
+    assert store.load("a") is None
+
+
+def test_switched_branch_survives(repo, store):
+    ws = start(repo, store)
+    git(ws.path, "switch", "-c", "other")
+    finish(repo, store, ws)
+    assert not ws.path.exists()
+    assert branch_exists(repo, "other")
+    assert not branch_exists(repo, "wtsh/a")
+
+
+def test_existing_branch_is_never_deleted(repo, store):
+    git(repo, "branch", "feature")
+    ws = start(repo, store, branch="feature")
+    finish(repo, store, ws)
+    assert not ws.path.exists()
+    assert branch_exists(repo, "feature")
+
+
+def test_other_session_blocks_cleanup(repo, store):
+    first, second = start(repo, store), start(repo, store)
+    finish(repo, store, first)
+    assert first.path.exists()
+    finish(repo, store, second)
+    assert not second.path.exists()
+
+
+def test_locked_worktree_is_kept(repo, store, capsys):
+    ws = start(repo, store)
+    git(repo, "worktree", "lock", str(ws.path))
+    finish(repo, store, ws)
+    assert ws.path.exists()
+    assert branch_exists(repo, "wtsh/a")
+    assert "locked" in capsys.readouterr().err
+
+
+def test_w_never_removes(repo, store):
+    first = start(repo, store)
+    first.lock.close()
+    ws = start(repo, store, worktree=str(first.path))
+    finish(repo, store, ws)
+    assert ws.path.exists()
+    assert not store.is_running("a")
