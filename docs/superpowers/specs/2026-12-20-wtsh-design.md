@@ -142,6 +142,7 @@ setup = ["pnpm install"]           # run with `sh -c`, in order
 - 元の作業ツリーでの `git clean -ff` に `-x` を付けると `.wtsh/` の worktree も消える
 - `.gitignore` にないファイルをコピーすると、未コミットの変更とみなされ、毎回 y/n を聞かれる
 - 管理下の worktree で `-w` の `run` が最後に終了した場合、変更がなくても worktree は残る
+- detached HEAD でコミットしてから branch に戻ると、そのコミットは後片付けで失われる (`git worktree remove` と同じ)
 - `.wtsh.toml` の `setup` はそのまま実行される。信頼できないリポジトリでは使わない
 
 ## Claude が決めた点 (要確認)
