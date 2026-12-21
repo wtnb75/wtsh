@@ -23,6 +23,9 @@ When the command exits, a worktree without changes is removed. Committed work st
 branch, and you are asked before uncommitted work is deleted. Files ignored by git are
 deleted without asking.
 
+If wtsh is killed while it creates a worktree, `wtsh list` shows it as `broken`. It is not
+resumed: clean it up with `wtsh remove <name>` (add `-D` to delete its branch too).
+
 ## Logging
 
 wtsh writes its own messages to stderr, one per line, such as `INFO wtsh.cleanup: removed /path`.
