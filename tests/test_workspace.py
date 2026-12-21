@@ -42,6 +42,33 @@ def test_auto_name_and_from(repo, store):
     assert store.load(ws.name).base == first
 
 
+def _fake_auto_names(monkeypatch, names):
+    queue = iter(names)
+    monkeypatch.setattr("wtsh.workspace.auto_name", lambda: next(queue))
+
+
+def test_auto_name_colliding_with_record_is_regenerated(repo, store, monkeypatch):
+    first = run(repo, store, name="dup")
+    done(first)
+    _fake_auto_names(monkeypatch, ["dup", "fresh"])
+    ws = run(repo, store)
+    assert ws.name == "fresh"
+    assert store.load("dup").branch == "wtsh/dup"
+    assert current_branch(ws.path) == "wtsh/fresh"
+    done(ws)
+
+
+def test_auto_name_colliding_with_branch_is_regenerated(repo, store, monkeypatch):
+    git(repo, "branch", "wtsh/taken")
+    _fake_auto_names(monkeypatch, ["taken", "fresh"])
+    ws = run(repo, store)
+    assert ws.name == "fresh"
+    assert current_branch(ws.path) == "wtsh/fresh"
+    assert branch_exists(repo, "wtsh/taken")
+    assert store.load("taken") is None
+    done(ws)
+
+
 def test_exclude_added_once_and_main_stays_clean(repo, store):
     done(run(repo, store, name="a"))
     done(run(repo, store, name="b"))

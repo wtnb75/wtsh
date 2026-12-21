@@ -76,13 +76,15 @@ def _prepare(repo: Repo, store: Store, opts: RunOptions) -> Workspace:
         if (opts.name, opts.from_ref, opts.branch) != (None, None, None):
             raise WtshError("-w cannot be combined with other options")
         return _existing(repo, store, opts.worktree)
+    name: str | None
     if opts.name is not None:
         name = opts.name
     elif opts.branch is not None:
         name = name_from_branch(opts.branch)
     else:
-        name = auto_name()
-    validate_name(name)
+        name = None  # automatic: chosen under the mutex, so that it is not taken
+    if name is not None:
+        validate_name(name)
     opened, config = _open_after_setup(repo, store, name, opts)
     if opened.setup_lock:
         try:
@@ -92,18 +94,27 @@ def _prepare(repo: Repo, store: Store, opts: RunOptions) -> Workspace:
     return opened.workspace
 
 
+def _unused_auto_name(repo: Repo, store: Store) -> str:
+    """Return an automatic name with no record and no branch; call it under the mutex."""
+    while True:
+        name = auto_name()
+        if store.load(name) is None and not branch_exists(repo.main_worktree, f"wtsh/{name}"):
+            return name
+
+
 def _open_after_setup(
-    repo: Repo, store: Store, name: str, opts: RunOptions
+    repo: Repo, store: Store, name: str | None, opts: RunOptions
 ) -> tuple[_Opened, Config]:
-    """Open `name`, first waiting for as long as another run is setting it up."""
+    """Open `name` (None: a new automatic name), first waiting while another run sets it up."""
     while True:
         config = load_config(repo.toplevel)  # it may have changed during a wait
-        setup = store.setup_lock(name)
         with store.mutex():
+            chosen = name if name is not None else _unused_auto_name(repo, store)
+            setup = store.setup_lock(chosen)
             # Take the setup lock before anything is created, so that nothing blocks later.
             if setup.try_exclusive():
                 try:
-                    opened = _open(repo, store, name, opts)
+                    opened = _open(repo, store, chosen, opts)
                 except BaseException:
                     setup.close()
                     raise
@@ -118,11 +129,11 @@ def _open_after_setup(
         # Wait without the mutex: the other run needs it to finish.
         try:
             if in_setup:
-                log.info("waiting for %s to be set up (Ctrl-C to cancel)", name)
+                log.info("waiting for %s to be set up (Ctrl-C to cancel)", chosen)
                 setup.wait_shared()
                 # Still unfinished: that run was killed, or could not roll back.
-                if setup.is_unfinished() and store.load(name):
-                    raise WtshError(f"setup of {name} did not finish; check its worktree")
+                if setup.is_unfinished() and store.load(chosen):
+                    raise WtshError(f"setup of {chosen} did not finish; check its worktree")
             else:
                 setup.wait_exclusive()
         finally:
