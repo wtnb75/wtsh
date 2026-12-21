@@ -83,6 +83,17 @@ def test_list_output_json(repo, store, capsys, monkeypatch):
     ]
 
 
+def test_list_output_json_null_path(repo, store, capsys, monkeypatch, tmp_path):
+    monkeypatch.chdir(repo)
+    os.rename(make(repo, store, "a").path, tmp_path / "away")
+    assert main(["list", "--format", "json"]) == 0
+    assert json.loads(capsys.readouterr().out) == [
+        {"name": "a", "branch": "wtsh/a", "state": "branch-only", "path": None}
+    ]
+    assert main(["list"]) == 0
+    assert capsys.readouterr().out.splitlines()[1].split() == ["a", "wtsh/a", "branch-only", "-"]
+
+
 def test_remove_clean(repo, store):
     ws = make(repo, store, "a")
     assert rm(repo, store, "a")
