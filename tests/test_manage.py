@@ -172,3 +172,36 @@ def test_remove_commit_made_detached_needs_force(repo, store):
 def test_remove_from_cli_returns_125_on_failure(repo, monkeypatch):
     monkeypatch.chdir(repo)
     assert main(["remove", "nope"]) == 125
+
+
+def _orphan(repo, store, name, record=False):
+    """Leave a worktree as wtsh killed between `git worktree add` and writing the marker."""
+    ws = make(repo, store, name)
+    marker = discover(repo).common_dir / "worktrees" / ws.path.name / "wtsh-name"
+    marker.unlink()
+    if not record:
+        store.delete(name)
+    return ws.path
+
+
+@pytest.mark.parametrize("record", [False, True])
+def test_unmarked_worktree_is_broken_and_removable(repo, store, record):
+    path = _orphan(repo, store, "o", record=record)
+    assert states(repo, store) == {"o": "broken"}
+    assert rm(repo, store, "o") is True
+    assert not path.exists()
+    assert states(repo, store) == {}
+    assert branch_exists(repo, "wtsh/o") is (not record)
+
+
+def test_broken_run_points_to_remove(repo, store, capsys):
+    _orphan(repo, store, "o")
+    with pytest.raises(Exception, match="wtsh remove o"):
+        make(repo, store, "o")
+
+
+def test_broken_remove_deletes_branch_with_D(repo, store):
+    _orphan(repo, store, "o")
+    assert rm(repo, store, "o", delete_branch=True) is True
+    assert not branch_exists(repo, "wtsh/o")
+    make(repo, store, "o")  # the name can be used again

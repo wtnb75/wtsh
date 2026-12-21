@@ -183,6 +183,15 @@ def _exclude_worktree_dir(repo: Repo) -> None:
 
 def _open(repo: Repo, store: Store, name: str, opts: RunOptions) -> _Opened:
     record = store.load(name)
+    stray = repo.main_worktree / WORKTREE_DIR / name
+    if (
+        store.find_worktree(name) is None
+        and stray.is_dir()
+        and stray in [w.path for w in list_worktrees(repo.main_worktree)]
+    ):
+        raise WtshError(
+            f"{name} is broken (wtsh was killed while creating it); run: wtsh remove {name}"
+        )
     # On a case-insensitive filesystem `load` may find the record of a name that differs in case.
     for other in store.all():
         if other.name != name and other.name.casefold() == name.casefold():
