@@ -15,8 +15,9 @@ from .errors import WtshError
 
 log = logging.getLogger(__name__)
 
-# The terminal delivers these to the child too, so wtsh only has to survive them.
-_WAITED_OUT = (signal.SIGINT, signal.SIGQUIT)
+# In the foreground of a terminal, the terminal delivers these to the child too, so wtsh
+# only has to survive them. Without that terminal nobody else does, so wtsh forwards them.
+_TERMINAL_KEYS = (signal.SIGINT, signal.SIGQUIT)
 _FORWARDED = (signal.SIGTERM, signal.SIGHUP)
 
 
@@ -66,17 +67,18 @@ def run_child(argv: Sequence[str], cwd: Path, env: Mapping[str, str]) -> ChildRe
     process: subprocess.Popen | None = None
     received: list[int] = []
 
-    def wait_out(signum, frame):
-        pass
+    saved = save_terminal()
 
     def forward(signum, frame):
+        if signum in _TERMINAL_KEYS and saved is not None:
+            return  # the terminal has sent it to the child as well
+
         received.append(signum)
         if process is not None:
             process.send_signal(signum)
 
     previous = {}
-    handlers = {**dict.fromkeys(_WAITED_OUT, wait_out), **dict.fromkeys(_FORWARDED, forward)}
-    saved = save_terminal()
+    handlers = dict.fromkeys((*_TERMINAL_KEYS, *_FORWARDED), forward)
     try:
         for signum, handler in handlers.items():
             # An ignored signal stays ignored, for wtsh and for the child.
