@@ -1,4 +1,5 @@
 import os
+import shutil
 
 import pytest
 from conftest import commit, git
@@ -214,6 +215,15 @@ def test_unmanaged_w_has_no_cleanup(repo, store, tmp_path):
     git(repo, "worktree", "add", "-b", "other", str(tmp_path / "other"))
     ws = run(repo, store, worktree=str(tmp_path / "other"))
     assert (ws.name, ws.cleanup, ws.lock) == (None, False, None)
+
+
+def test_b_on_hand_deleted_unmanaged_worktree_suggests_prune(repo, store, tmp_path):
+    other = tmp_path / "other"
+    git(repo, "worktree", "add", "-b", "other", str(other))
+    shutil.rmtree(other)
+    with pytest.raises(WtshError, match="git worktree prune") as info:
+        run(repo, store, branch="other")
+    assert "use -w" not in str(info.value)
 
 
 def test_w_on_managed_worktree_holds_its_lock(repo, store):
