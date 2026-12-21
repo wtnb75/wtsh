@@ -56,7 +56,10 @@ def start(repo, tmp_path):
 
 def slow_setup(repo, tmp_path, then="echo ready > marker"):
     """Configure a setup that reports `started` and then blocks until `go` exists."""
-    script = f"touch '{tmp_path}/started'; {until_exists(tmp_path / 'go')}; {then}"
+    script = (
+        f"echo $$ > '{tmp_path}/setup.pid'; touch '{tmp_path}/started'; "
+        f"{until_exists(tmp_path / 'go')}; {then}"
+    )
     (repo / ".wtsh.toml").write_text(f'setup = ["""{script}"""]\n')
 
 
@@ -99,6 +102,8 @@ def test_waiting_run_fails_when_the_setup_is_killed(repo, tmp_path, start):
     second, err = start("second", "echo ran")
     wait_for(lambda: WAITING in err.read_text())
     os.killpg(first.pid, signal.SIGKILL)
+    # The setup command has its own process group, which a kill -9 of wtsh leaves behind.
+    os.killpg(int((tmp_path / "setup.pid").read_text()), signal.SIGKILL)
     out, _ = second.communicate(timeout=20)
     assert (second.returncode, out) == (125, "")
     assert "setup of a did not finish" in err.read_text()

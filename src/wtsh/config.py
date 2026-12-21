@@ -1,7 +1,10 @@
 """Preparation of a new worktree: `.wtsh.toml`, file copies and setup commands."""
 
+import os
 import shutil
+import signal
 import subprocess
+import time
 import tomllib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -9,10 +12,13 @@ from pathlib import Path, PurePosixPath
 
 from .errors import WtshError
 from .git import GIT_LOCAL_VARS, git
+from .runner import _restore_terminal, _save_terminal
+from .signals import uninterrupted
 
 CONFIG_FILE = ".wtsh.toml"
 INCLUDE_FILE = ".worktreeinclude"
 _NEVER_COPIED = {".git", ".wtsh"}
+_GRACE_SECONDS = 3.0
 
 
 @dataclass(frozen=True)
@@ -90,9 +96,73 @@ def copy_files(src: Path, dst: Path, config: Config) -> None:
         raise WtshError(f"copy failed: {e}") from e
 
 
+def _group_alive(pgid: int) -> bool:
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _group_gone(process: subprocess.Popen, timeout: float) -> bool:
+    deadline = time.monotonic() + timeout
+    while True:
+        process.poll()  # reap the leader, or the group stays visible as a zombie
+        if not _group_alive(process.pid):
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.02)
+
+
+def _stop_group(process: subprocess.Popen) -> None:
+    """Stop the whole process group of a setup command, then reap its leader."""
+    with uninterrupted():
+        for signum in (signal.SIGTERM, signal.SIGKILL):
+            try:
+                os.killpg(process.pid, signum)
+            except ProcessLookupError:
+                break
+            if _group_gone(process, _GRACE_SECONDS):
+                break
+        process.wait()
+
+
+def _run_in_group(command: str, cwd: Path, env: Mapping[str, str]) -> int:
+    """Run `sh -c command` in its own process group, in the foreground of the terminal."""
+    saved = _save_terminal()
+
+    def enter_group() -> None:
+        os.setpgid(0, 0)
+        if saved is not None:
+            # Hand the terminal over before the command can read from it.
+            signal.signal(signal.SIGTTOU, signal.SIG_IGN)
+            os.tcsetpgrp(saved[0], os.getpgrp())
+            signal.signal(signal.SIGTTOU, signal.SIG_DFL)
+
+    try:
+        process = subprocess.Popen(
+            ["sh", "-c", command], cwd=cwd, env=dict(env), preexec_fn=enter_group
+        )
+        try:
+            code = process.wait()
+        except BaseException:
+            _stop_group(process)
+            raise
+        if code == -signal.SIGINT:
+            # Ctrl-C reached the command's group, not wtsh.
+            _stop_group(process)
+            raise KeyboardInterrupt
+        return code
+    finally:
+        _restore_terminal(saved)
+
+
 def run_setup(dst: Path, commands: Sequence[str], env: Mapping[str, str]) -> None:
     for command in commands:
-        code = subprocess.run(["sh", "-c", command], cwd=dst, env=dict(env)).returncode
+        code = _run_in_group(command, dst, env)
         if code != 0:
             raise WtshError(f"setup command failed with status {code}: {command}")
 
