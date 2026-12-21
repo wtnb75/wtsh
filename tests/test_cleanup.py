@@ -80,12 +80,12 @@ def detach_commit_and_return(ws):
     return lost
 
 
-def test_detached_commit_then_branch_is_kept_with_hash(repo, store, capsys):
+def test_detached_commit_then_branch_is_kept_with_hash(repo, store, caplog):
     ws = start(repo, store)
     lost = detach_commit_and_return(ws)
     assert finish(repo, store, ws, True) == []
     assert ws.path.exists()
-    assert lost in capsys.readouterr().err
+    assert lost in caplog.text
 
 
 def test_kept_worktree_is_removed_once_commit_is_reachable(repo, store):
@@ -98,13 +98,13 @@ def test_kept_worktree_is_removed_once_commit_is_reachable(repo, store):
     assert not ws.path.exists()
 
 
-def test_amend_on_branch_is_cleaned_up(repo, store, capsys):
+def test_amend_on_branch_is_cleaned_up(repo, store, caplog):
     ws = start(repo, store)
     commit(ws.path, "work")
     git(ws.path, "commit", "--amend", "-m", "again")
     finish(repo, store, ws)
     assert not ws.path.exists()
-    assert "detached" not in capsys.readouterr().err
+    assert "detached" not in caplog.text
 
 
 def test_rebase_in_progress_asks(repo, store):
