@@ -121,6 +121,16 @@ def branch_exists(cwd: Path, branch: str) -> bool:
     return git(cwd, "show-ref", "--verify", "--quiet", ref, check=False).returncode == 0
 
 
+def branch_differing_in_case(cwd: Path, branch: str) -> str | None:
+    """Return a local branch whose name equals `branch` only when case is ignored."""
+    out = git(cwd, "for-each-ref", "--format=%(refname:short)", "refs/heads/").stdout
+    branches = out.splitlines()
+    if branch in branches:  # an exact match is the branch itself, not a clash
+        return None
+    folded = branch.casefold()
+    return next((other for other in branches if other.casefold() == folded), None)
+
+
 def rev_parse(cwd: Path, ref: str) -> str:
     result = git(cwd, "rev-parse", "--verify", "-q", f"{ref}^{{commit}}", check=False)
     if result.returncode != 0:
