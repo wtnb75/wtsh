@@ -10,8 +10,24 @@ from .errors import WtshError
 
 log = logging.getLogger(__name__)
 
-# Variables that would redirect git away from the directory we run it in.
-GIT_LOCAL_VARS = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR")
+# Repository-specific variables (`git rev-parse --local-env-vars`) that would
+# redirect git away from the directory we run it in. GIT_CONFIG_PARAMETERS and
+# GIT_CONFIG_COUNT are kept on purpose: they carry the user's `git -c`.
+GIT_LOCAL_VARS = (
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_CONFIG",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_IMPLICIT_WORK_TREE",
+    "GIT_GRAFT_FILE",
+    "GIT_INDEX_FILE",
+    "GIT_NO_REPLACE_OBJECTS",
+    "GIT_REPLACE_REF_BASE",
+    "GIT_PREFIX",
+    "GIT_SHALLOW_FILE",
+    "GIT_COMMON_DIR",
+)
 
 IN_PROGRESS_MARKERS = (
     "rebase-merge",

@@ -116,3 +116,22 @@ def test_nested_env_is_replaced(tmp_path):
         branch=None,
     )
     assert env == {"WTSH_PATH": str(tmp_path), "WTSH_ROOT": str(tmp_path)}
+
+
+def test_child_env_drops_git_local_vars_but_keeps_config_params(tmp_path):
+    env = child_env(
+        {
+            "GIT_OBJECT_DIRECTORY": "/o",
+            "GIT_PREFIX": "p/",
+            "GIT_CONFIG_PARAMETERS": "'a.b=c'",
+            "GIT_CONFIG_COUNT": "1",
+        },
+        name=None,
+        path=tmp_path,
+        root=tmp_path,
+        branch=None,
+    )
+    assert env["GIT_CONFIG_PARAMETERS"] == "'a.b=c'"
+    assert env["GIT_CONFIG_COUNT"] == "1"
+    assert "GIT_OBJECT_DIRECTORY" not in env
+    assert "GIT_PREFIX" not in env

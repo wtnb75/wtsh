@@ -1,8 +1,11 @@
+import subprocess
+
 import pytest
 from conftest import commit, git
 
 from wtsh.errors import WtshError
 from wtsh.git import (
+    GIT_LOCAL_VARS,
     current_branch,
     discover,
     has_unreachable_commits,
@@ -12,6 +15,7 @@ from wtsh.git import (
     list_worktrees,
     was_renamed_from,
 )
+from wtsh.git import git as wtsh_git
 
 
 def test_discover_from_linked_worktree(repo, tmp_path):
@@ -77,3 +81,24 @@ def test_was_renamed_from_follows_chain(repo):
     git(repo, "branch", "-m", "b", "c")
     assert was_renamed_from(repo, "c", "a")
     assert not was_renamed_from(repo, "main", "a")
+
+
+def test_git_local_vars_match_git_list():
+    out = subprocess.run(
+        ["git", "rev-parse", "--local-env-vars"], capture_output=True, text=True, check=True
+    ).stdout.split()
+    assert set(GIT_LOCAL_VARS) == set(out) - {"GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"}
+
+
+def test_git_keeps_user_config_params(repo, monkeypatch):
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "wtsh.probe")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "yes")
+    assert wtsh_git(repo, "config", "--get", "wtsh.probe").stdout.strip() == "yes"
+
+
+def test_git_drops_object_directory(repo, monkeypatch, tmp_path):
+    monkeypatch.setenv("GIT_OBJECT_DIRECTORY", str(tmp_path / "nowhere"))
+    monkeypatch.setenv("GIT_PREFIX", "sub/")
+    assert wtsh_git(repo, "rev-parse", "--show-toplevel").stdout.strip() == str(repo)
+    assert wtsh_git(repo, "rev-parse", "--show-prefix").stdout.strip() == ""
