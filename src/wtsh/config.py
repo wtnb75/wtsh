@@ -128,7 +128,9 @@ def _stop_group(process: subprocess.Popen) -> None:
         for signum in (signal.SIGTERM, signal.SIGKILL):
             try:
                 os.killpg(process.pid, signum)
-            except ProcessLookupError:
+            except (ProcessLookupError, PermissionError):
+                # PermissionError: macOS answers EPERM when every member left is a
+                # zombie that is still being torn down, so there is nothing to stop.
                 break
             if _group_gone(process, _GRACE_SECONDS):
                 break

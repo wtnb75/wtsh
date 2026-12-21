@@ -4,12 +4,14 @@ import os
 import pty
 import select
 import signal
+import subprocess
 import sys
 import time
 
 import pytest
 from test_cli_run import WTSH, wtsh
 
+from wtsh.config import _stop_group
 from wtsh.git import branch_exists, discover, list_worktrees
 from wtsh.state import Store
 
@@ -58,6 +60,20 @@ def test_grandchild_ignoring_sigterm_is_killed(repo, tmp_path):
     assert result.returncode == 143
     assert_gone(int(pidfile.read_text()))
     assert_rolled_back(repo)
+
+
+def test_stop_group_tolerates_eperm_from_killpg(monkeypatch):
+    """macOS answers EPERM when the group is only zombies being torn down; that is not an error."""
+    process = subprocess.Popen(["sleep", "30"], start_new_session=True)
+    real_killpg = os.killpg
+
+    def killpg_with_eperm(pgid, signum):
+        real_killpg(pgid, signum)  # the signal is delivered, the answer is still EPERM
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(os, "killpg", killpg_with_eperm)
+    _stop_group(process)
+    assert process.poll() is not None
 
 
 def run_with_script(repo, tmp_path, setup, steps):
