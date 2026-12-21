@@ -8,10 +8,10 @@ from .git import (
     Repo,
     current_branch,
     git,
-    has_unreachable_commits,
     in_progress,
     is_ancestor,
     is_dirty,
+    lost_commits,
 )
 from .state import Record, Store
 from .workspace import Workspace, current_record_branch
@@ -69,8 +69,9 @@ def _finish(repo: Repo, store: Store, name: str, prompt: Prompt | None) -> None:
     if record is None or path is None or not path.is_dir():
         return
     current_record_branch(repo, store, record)
-    if current_branch(path) is None and has_unreachable_commits(path):
-        _keep(record, path, "the detached HEAD has commits that are on no branch")
+    lost = lost_commits(path)
+    if lost:
+        _keep(record, path, f"commits made on a detached HEAD are on no branch: {' '.join(lost)}")
         return
     force = is_dirty(path) or in_progress(path)
     if force and not (prompt and prompt(f"wtsh: {path} has uncommitted work. Delete it?")):

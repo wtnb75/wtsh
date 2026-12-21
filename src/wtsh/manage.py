@@ -8,12 +8,11 @@ from .cleanup import Prompt, note, remove_worktree_and_branch
 from .errors import WtshError
 from .git import (
     Repo,
-    current_branch,
     git,
-    has_unreachable_commits,
     in_progress,
     is_ancestor,
     is_dirty,
+    lost_commits,
 )
 from .state import Record, Store, validate_name
 from .workspace import current_record_branch
@@ -38,7 +37,7 @@ def _state(repo: Repo, store: Store, record: Record) -> tuple[str, Path | None]:
         return ("branch-only" if branch else "missing"), None
     if is_dirty(path) or in_progress(path):
         return "dirty", path
-    if current_branch(path) is None and has_unreachable_commits(path):
+    if lost_commits(path):
         return "committed", path
     tip = f"refs/heads/{branch}" if branch else git(path, "rev-parse", "HEAD").stdout.strip()
     return ("clean" if is_ancestor(repo.main_worktree, tip, record.base) else "committed"), path
@@ -94,9 +93,11 @@ def _remove(
         present = path is not None and path.is_dir()
         dirty = False
         if present and not force:
-            if current_branch(path) is None and has_unreachable_commits(path):
+            lost = lost_commits(path)
+            if lost:
                 raise WtshError(
-                    "the detached HEAD has commits on no branch; use -f to discard them"
+                    f"commits made on a detached HEAD are on no branch: {' '.join(lost)}; "
+                    "use -f to discard them"
                 )
             dirty = is_dirty(path) or in_progress(path)
             if dirty and not (prompt and prompt(f"wtsh: {path} has uncommitted work. Delete it?")):

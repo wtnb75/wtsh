@@ -128,6 +128,34 @@ def has_unreachable_commits(wt: Path) -> bool:
     return bool(_output(wt, *args))
 
 
+def lost_commits(wt: Path) -> list[str]:
+    """Commits that cleaning up the worktree would lose, oldest first.
+
+    These are the commits made by `git commit` while HEAD was detached (read from the HEAD
+    reflog) that no branch, tag or remote reaches. Amends, rebases and the like are ignored.
+    A detached HEAD that is itself on no branch counts too.
+    """
+    log = git(wt, "reflog", "show", "--format=%H%x09%gs", "HEAD", check=False)
+    detached = False  # a worktree starts on its branch
+    commits: list[str] = []
+    for line in reversed(log.stdout.splitlines()):
+        commit, _, subject = line.partition("\t")
+        if subject.startswith("checkout: moving from "):
+            target = subject.rpartition(" to ")[2]
+            detached = not branch_exists(wt, target)
+        elif detached and subject.startswith("commit:") and commit not in commits:
+            commits.append(commit)
+    lost = []
+    for commit in commits:
+        if git(wt, "cat-file", "-e", f"{commit}^{{commit}}", check=False).returncode != 0:
+            continue
+        if _output(wt, "rev-list", "-n", "1", commit, "--not", "--branches", "--tags", "--remotes"):
+            lost.append(commit)
+    if not lost and current_branch(wt) is None and has_unreachable_commits(wt):
+        lost.append(_output(wt, "rev-parse", "HEAD"))
+    return lost
+
+
 def is_ancestor(cwd: Path, a: str, b: str) -> bool:
     return git(cwd, "merge-base", "--is-ancestor", a, b, check=False).returncode == 0
 
