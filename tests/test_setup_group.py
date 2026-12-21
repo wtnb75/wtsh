@@ -106,3 +106,14 @@ def test_ctrl_c_during_setup_rolls_back(repo, tmp_path):
     )
     assert code == 130
     assert_rolled_back(repo)
+
+
+def test_ctrl_c_handled_by_setup_with_status_130_still_means_interrupt(repo, tmp_path):
+    _, code = run_with_script(
+        repo,
+        tmp_path,
+        "trap 'exit 130' INT; echo ready-to-stop; sleep 30 & wait",
+        {b"ready-to-stop": b"\x03"},
+    )
+    assert code == 130
+    assert_rolled_back(repo)

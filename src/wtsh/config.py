@@ -12,7 +12,7 @@ from pathlib import Path, PurePosixPath
 
 from .errors import WtshError
 from .git import GIT_LOCAL_VARS, git
-from .runner import _restore_terminal, _save_terminal
+from .runner import restore_terminal, save_terminal
 from .signals import uninterrupted
 
 CONFIG_FILE = ".wtsh.toml"
@@ -132,32 +132,34 @@ def _stop_group(process: subprocess.Popen) -> None:
 
 def _run_in_group(command: str, cwd: Path, env: Mapping[str, str]) -> int:
     """Run `sh -c command` in its own process group, in the foreground of the terminal."""
-    saved = _save_terminal()
+    saved = save_terminal()
 
     def enter_group() -> None:
+        # preexec_fn is used on purpose: the terminal must be handed over in the
+        # child before exec, or the command could read from it as a background group.
         os.setpgid(0, 0)
         if saved is not None:
-            # Hand the terminal over before the command can read from it.
-            signal.signal(signal.SIGTTOU, signal.SIG_IGN)
+            previous = signal.signal(signal.SIGTTOU, signal.SIG_IGN)
             os.tcsetpgrp(saved[0], os.getpgrp())
-            signal.signal(signal.SIGTTOU, signal.SIG_DFL)
+            signal.signal(signal.SIGTTOU, previous)
 
+    process = None
     try:
         process = subprocess.Popen(
             ["sh", "-c", command], cwd=cwd, env=dict(env), preexec_fn=enter_group
         )
-        try:
-            code = process.wait()
-        except BaseException:
-            _stop_group(process)
-            raise
-        if code == -signal.SIGINT:
-            # Ctrl-C reached the command's group, not wtsh.
+        code = process.wait()
+        if code in (-signal.SIGINT, 128 + signal.SIGINT):
+            # Ctrl-C reached the command's group, not wtsh (the command may exit 130 itself).
             _stop_group(process)
             raise KeyboardInterrupt
         return code
+    except BaseException:
+        if process is not None:
+            _stop_group(process)
+        raise
     finally:
-        _restore_terminal(saved)
+        restore_terminal(saved)
 
 
 def run_setup(dst: Path, commands: Sequence[str], env: Mapping[str, str]) -> None:
