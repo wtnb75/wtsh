@@ -248,7 +248,12 @@ def _refuse_checked_out(repo: Repo, store: Store, branch: str) -> None:
     for worktree in list_worktrees(repo.main_worktree):
         if worktree.branch != branch:
             continue
-        managed = store.name_of(worktree.path) if worktree.path.is_dir() else None
+        if not worktree.path.is_dir():
+            raise WtshError(
+                f"{branch} is registered at {worktree.path}, but the directory is gone; "
+                "run `git worktree prune` and try again"
+            )
+        managed = store.name_of(worktree.path)
         option = f"-n {managed}" if managed else f"-w {worktree.path}"
         raise WtshError(f"{branch} is checked out at {worktree.path}; use {option}")
 
