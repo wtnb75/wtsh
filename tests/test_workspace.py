@@ -181,6 +181,13 @@ def test_remote_only_branch_prints_hint(repo, store, caplog):
     assert "--from origin/x" in caplog.text
 
 
+def test_remote_hint_not_printed_when_creation_fails(repo, store, caplog):
+    git(repo, "update-ref", "refs/remotes/origin/x", "HEAD")
+    with pytest.raises(WtshError):
+        run(repo, store, branch="x bad")
+    assert "--from" not in caplog.text
+
+
 @pytest.mark.parametrize(
     "opts, message",
     [

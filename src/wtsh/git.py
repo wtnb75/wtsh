@@ -80,6 +80,8 @@ def _output(cwd: Path, *args: str) -> str:
 
 
 def discover(cwd: Path) -> Repo:
+    if git(cwd, "rev-parse", "--is-bare-repository", check=False).stdout.strip() == "true":
+        raise WtshError("bare repositories are not supported")
     inside = git(cwd, "rev-parse", "--is-inside-work-tree", check=False)
     if inside.returncode != 0 or inside.stdout.strip() != "true":
         raise WtshError("not inside a git working tree")

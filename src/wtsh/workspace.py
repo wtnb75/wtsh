@@ -242,8 +242,7 @@ def _create(repo: Repo, store: Store, name: str, opts: RunOptions) -> _Opened:
         if opts.branch is None and branch_exists(main, branch):
             raise WtshError(f"branch {branch} already exists; use -b {branch}")
         base = rev_parse(repo.toplevel, opts.from_ref or "HEAD")
-        if opts.branch is not None and opts.from_ref is None:
-            _hint_remote_branch(repo, branch)
+    hint = not existing and opts.branch is not None and opts.from_ref is None
 
     lock = _exclusive(store, name)
     path = main / WORKTREE_DIR / name
@@ -252,6 +251,8 @@ def _create(repo: Repo, store: Store, name: str, opts: RunOptions) -> _Opened:
         git(main, "worktree", "add", str(path), branch)
     else:
         git(main, "worktree", "add", "-b", branch, str(path), base)
+    if hint:
+        _hint_remote_branch(repo, branch)
     store.save(Record(name=name, branch=branch, base=base, owns_branch=not existing))
     store.mark(path, name)
     return _Opened(
