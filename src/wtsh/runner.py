@@ -1,6 +1,7 @@
 """Run the user's command, handling signals and the terminal."""
 
 import fcntl
+import logging
 import os
 import signal
 import subprocess
@@ -11,6 +12,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .errors import WtshError
+
+log = logging.getLogger(__name__)
 
 # The terminal delivers these to the child too, so wtsh only has to survive them.
 _WAITED_OUT = (signal.SIGINT, signal.SIGQUIT)
@@ -82,7 +85,7 @@ def run_child(argv: Sequence[str], cwd: Path, env: Mapping[str, str]) -> ChildRe
         try:
             process = subprocess.Popen(list(argv), cwd=cwd, env=dict(env))
         except FileNotFoundError:
-            print(f"wtsh: command not found: {argv[0]}", file=sys.stderr)
+            log.error("command not found: %s", argv[0])
             return ChildResult(127, bool(received))
         except OSError as e:
             raise WtshError(f"cannot run {argv[0]}: {e}") from e

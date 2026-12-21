@@ -36,14 +36,14 @@ def test_clean_removes_worktree_and_branch(repo, store):
     assert not store.is_running("a")
 
 
-def test_commits_keep_branch(repo, store, capsys):
+def test_commits_keep_branch(repo, store, caplog):
     ws = start(repo, store)
     commit(ws.path, "work")
     finish(repo, store, ws)
     assert not ws.path.exists()
     assert branch_exists(repo, "wtsh/a")
     assert store.load("a")
-    assert "wtsh run -n a" in capsys.readouterr().err
+    assert "wtsh run -n a" in caplog.text
 
 
 @pytest.mark.parametrize("answer", [None, False])
@@ -114,13 +114,13 @@ def test_other_session_blocks_cleanup(repo, store):
     assert not second.path.exists()
 
 
-def test_locked_worktree_is_kept(repo, store, capsys):
+def test_locked_worktree_is_kept(repo, store, caplog):
     ws = start(repo, store)
     git(repo, "worktree", "lock", str(ws.path))
     finish(repo, store, ws)
     assert ws.path.exists()
     assert branch_exists(repo, "wtsh/a")
-    assert "locked" in capsys.readouterr().err
+    assert "locked" in caplog.text
 
 
 def test_w_never_removes(repo, store):

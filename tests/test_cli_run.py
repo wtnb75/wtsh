@@ -55,7 +55,7 @@ def test_unrunnable_command_cleans_up(repo, command, code):
 def test_usage_errors_return_125(repo, args):
     result = wtsh(repo, *args)
     assert result.returncode == 125
-    assert result.stderr.startswith("wtsh: ")
+    assert result.stderr.startswith("ERROR wtsh.cli: ")
 
 
 def test_outside_repo_returns_125(tmp_path):
@@ -115,7 +115,7 @@ def test_invalid_glob_creates_nothing_and_errors_125(repo):
     result = wtsh(repo, "run", "-n", "a", "--", "true")
     assert result.returncode == 125
     assert "**a" in result.stderr
-    assert "wtsh:" in result.stderr
+    assert "ERROR wtsh.cli:" in result.stderr
     assert not (repo / ".wtsh" / "a").exists()
     check = subprocess.run(
         ["git", "show-ref", "--verify", "--quiet", "refs/heads/wtsh/a"], cwd=repo

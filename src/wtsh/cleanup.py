@@ -1,5 +1,6 @@
 """Decide what happens to a worktree once its command has exited."""
 
+import logging
 import sys
 import termios
 from collections.abc import Callable
@@ -17,6 +18,8 @@ from .state import Record, Store
 from .workspace import Workspace, current_record_branch
 
 Prompt = Callable[[str], bool]
+
+log = logging.getLogger(__name__)
 
 
 def terminal_prompt() -> Prompt | None:
@@ -37,10 +40,6 @@ def terminal_prompt() -> Prompt | None:
     return prompt
 
 
-def note(message: str) -> None:
-    print(f"wtsh: {message}", file=sys.stderr)
-
-
 def cleanup(repo: Repo, store: Store, ws: Workspace, prompt: Prompt | None) -> None:
     if ws.lock is None:
         return
@@ -59,8 +58,8 @@ def cleanup(repo: Repo, store: Store, ws: Workspace, prompt: Prompt | None) -> N
 
 def _keep(record: Record, path, reason: str) -> None:
     branch = current_branch(path) or "(detached HEAD)"
-    note(f"kept {path} on {branch}: {reason}")
-    note(f"resume with: wtsh run -n {record.name} -- <cmd>")
+    log.warning("kept %s on %s: %s", path, branch, reason)
+    log.warning("resume with: wtsh run -n %s -- <cmd>", record.name)
 
 
 def _finish(repo: Repo, store: Store, name: str, prompt: Prompt | None) -> None:
@@ -94,7 +93,7 @@ def remove_worktree_and_branch(
     if removed.returncode != 0:
         _keep(record, path, removed.stderr.strip())
         return False
-    note(f"removed {path}")
+    log.info("removed %s", path)
     return drop_branch(repo, store, record, delete_branch)
 
 
@@ -107,10 +106,12 @@ def drop_branch(repo: Repo, store: Store, record: Record, delete_branch: bool) -
     if record.owns_branch and (delete_branch or unused):
         deleted = git(main, "branch", "-D", record.branch, check=False)
         if deleted.returncode != 0:
-            note(f"kept branch {record.branch}: {deleted.stderr.strip()}")
+            log.warning("kept branch %s: %s", record.branch, deleted.stderr.strip())
             return False
-        note(f"deleted branch {record.branch}")
+        log.info("deleted branch %s", record.branch)
         store.delete(record.name)
     else:
-        note(f"kept branch {record.branch}; resume with: wtsh run -n {record.name} -- <cmd>")
+        log.warning(
+            "kept branch %s; resume with: wtsh run -n %s -- <cmd>", record.branch, record.name
+        )
     return True

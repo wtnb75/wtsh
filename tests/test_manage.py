@@ -106,13 +106,13 @@ def test_remove_D_deletes_owned_branch_only(repo, store):
     assert branch_exists(repo, "feature")
 
 
-def test_remove_branch_only_record(repo, store, capsys):
+def test_remove_branch_only_record(repo, store, caplog):
     commit(make(repo, store, "a").path, "work")
     rm(repo, store, "a")
     assert rm(repo, store, "a")
     assert branch_exists(repo, "wtsh/a")
     assert store.load("a") is None
-    assert "-b wtsh/a" in capsys.readouterr().err
+    assert "-b wtsh/a" in caplog.text
 
 
 def test_remove_dirty_needs_force_without_tty(repo, store):
