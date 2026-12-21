@@ -6,7 +6,7 @@ import sys
 import time
 
 from wtsh.git import discover
-from wtsh.manage import list_entries
+from wtsh.manage import list_entries, remove
 from wtsh.state import Store
 
 
@@ -33,6 +33,12 @@ def test_child_keeps_the_lock_after_wtsh_is_killed(repo, tmp_path):
             assert store.is_running("orphan")
         states = {e.name: e.state for e in list_entries(discover(repo), store)}
         assert states["orphan"] == "running"
+        path = store.find_worktree("orphan")
+        assert not remove(
+            discover(repo), store, ["orphan"], force=True, delete_branch=False, prompt=None
+        )
+        assert path is not None and path.is_dir()
+        assert store.load("orphan") is not None
     finally:
         if started.exists():
             with contextlib.suppress(ProcessLookupError, ValueError):
