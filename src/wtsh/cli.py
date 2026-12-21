@@ -100,7 +100,7 @@ def _run(repo: Repo, store: Store, opts: RunOptions, command: Sequence[str]) -> 
             root=repo.toplevel,
             branch=current_branch(ws.path),
         )
-        result = run_child(command, start_dir(repo.toplevel, cwd, ws.path), env)
+        result = run_child(command, start_dir(repo.toplevel, cwd, ws.path), env, ws.lock)
         interrupted = result.interrupted
     finally:
         try:

@@ -53,6 +53,9 @@ class SessionLock:
     def __init__(self, path: Path) -> None:
         self._fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
 
+    def fileno(self) -> int:
+        return self._fd
+
     def _try(self, operation: int) -> bool:
         try:
             fcntl.flock(self._fd, operation | fcntl.LOCK_NB)

@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .errors import WtshError
+from .state import SessionLock
 
 log = logging.getLogger(__name__)
 
@@ -63,7 +64,11 @@ def restore_terminal(saved) -> None:
         signal.signal(signal.SIGTTOU, previous)
 
 
-def run_child(argv: Sequence[str], cwd: Path, env: Mapping[str, str]) -> ChildResult:
+def run_child(
+    argv: Sequence[str], cwd: Path, env: Mapping[str, str], lock: SessionLock | None = None
+) -> ChildResult:
+    # The child inherits the session lock, so that it stays held if wtsh is killed.
+    pass_fds = () if lock is None else (lock.fileno(),)
     process: subprocess.Popen | None = None
     received: list[int] = []
 
@@ -85,7 +90,7 @@ def run_child(argv: Sequence[str], cwd: Path, env: Mapping[str, str]) -> ChildRe
             if signal.getsignal(signum) != signal.SIG_IGN:
                 previous[signum] = signal.signal(signum, handler)
         try:
-            process = subprocess.Popen(list(argv), cwd=cwd, env=dict(env))
+            process = subprocess.Popen(list(argv), cwd=cwd, env=dict(env), pass_fds=pass_fds)
         except FileNotFoundError:
             log.error("command not found: %s", argv[0])
             return ChildResult(127, bool(received))
