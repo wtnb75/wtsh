@@ -147,6 +147,17 @@ def test_remove_detached_commit_needs_force(repo, store):
     assert rm(repo, store, "a", force=True)
 
 
+def test_remove_commit_made_detached_needs_force(repo, store):
+    ws = make(repo, store, "a")
+    branch = git(ws.path, "symbolic-ref", "--short", "HEAD")
+    git(ws.path, "switch", "--detach")
+    commit(ws.path, "work")
+    git(ws.path, "switch", branch)
+    assert not rm(repo, store, "a", answer=True)
+    assert ws.path.exists()
+    assert rm(repo, store, "a", force=True)
+
+
 def test_remove_from_cli_returns_125_on_failure(repo, monkeypatch):
     monkeypatch.chdir(repo)
     assert main(["remove", "nope"]) == 125
