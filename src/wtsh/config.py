@@ -1,5 +1,6 @@
 """Preparation of a new worktree: `.wtsh.toml`, file copies and setup commands."""
 
+import logging
 import os
 import shutil
 import signal
@@ -12,8 +13,11 @@ from pathlib import Path, PurePosixPath
 
 from .errors import WtshError
 from .git import GIT_LOCAL_VARS, git
+from .logs import ENV_VAR as LOG_LEVEL_VAR
 from .runner import restore_terminal, save_terminal
 from .signals import uninterrupted
+
+log = logging.getLogger(__name__)
 
 CONFIG_FILE = ".wtsh.toml"
 INCLUDE_FILE = ".worktreeinclude"
@@ -85,6 +89,7 @@ def _copy(src: Path, dst: Path, path: Path) -> None:
     elif not (target.exists() or target.is_symlink()):
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(path, target, follow_symlinks=False)
+        log.debug("copied %s", relative)
 
 
 def copy_files(src: Path, dst: Path, config: Config) -> None:
@@ -166,6 +171,7 @@ def _run_in_group(command: str, cwd: Path, env: Mapping[str, str]) -> int:
 
 def run_setup(dst: Path, commands: Sequence[str], env: Mapping[str, str]) -> None:
     for command in commands:
+        log.info("running setup command: %s", command)
         code = _run_in_group(command, dst, env)
         if code != 0:
             raise WtshError(f"setup command failed with status {code}: {command}")
@@ -174,7 +180,12 @@ def run_setup(dst: Path, commands: Sequence[str], env: Mapping[str, str]) -> Non
 def child_env(
     base: Mapping[str, str], *, name: str | None, path: Path, root: Path, branch: str | None
 ) -> dict[str, str]:
-    env = {k: v for k, v in base.items() if not k.startswith("WTSH_") and k not in GIT_LOCAL_VARS}
+    # WTSH_LOG_LEVEL stays, so that a nested wtsh logs the same way.
+    env = {
+        k: v
+        for k, v in base.items()
+        if (not k.startswith("WTSH_") or k == LOG_LEVEL_VAR) and k not in GIT_LOCAL_VARS
+    }
     values = {"WTSH_NAME": name, "WTSH_PATH": path, "WTSH_ROOT": root, "WTSH_BRANCH": branch}
     env.update({k: str(v) for k, v in values.items() if v is not None})
     return env

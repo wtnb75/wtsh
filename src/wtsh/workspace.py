@@ -1,7 +1,7 @@
 """Create or resume the worktree a command runs in."""
 
+import logging
 import os
-import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -18,6 +18,8 @@ from .git import (
 )
 from .signals import interruptible, uninterrupted
 from .state import Record, SessionLock, Store, auto_name, name_from_branch, validate_name
+
+log = logging.getLogger(__name__)
 
 WORKTREE_DIR = ".wtsh"
 
@@ -63,6 +65,13 @@ def current_record_branch(repo: Repo, store: Store, record: Record) -> str | Non
 
 
 def prepare(repo: Repo, store: Store, opts: RunOptions) -> Workspace:
+    ws = _prepare(repo, store, opts)
+    if log.isEnabledFor(logging.INFO):
+        log.info("worktree %s on branch %s", ws.path, current_branch(ws.path) or "(detached HEAD)")
+    return ws
+
+
+def _prepare(repo: Repo, store: Store, opts: RunOptions) -> Workspace:
     if opts.worktree is not None:
         if (opts.name, opts.from_ref, opts.branch) != (None, None, None):
             raise WtshError("-w cannot be combined with other options")
@@ -109,7 +118,7 @@ def _open_after_setup(
         # Wait without the mutex: the other run needs it to finish.
         try:
             if in_setup:
-                print(f"wtsh: waiting for {name} to be set up (Ctrl-C to cancel)", file=sys.stderr)
+                log.info("waiting for %s to be set up (Ctrl-C to cancel)", name)
                 setup.wait_shared()
                 # Still unfinished: that run was killed, or could not roll back.
                 if setup.is_unfinished() and store.load(name):
@@ -237,10 +246,11 @@ def _hint_remote_branch(repo: Repo, branch: str) -> None:
     for remote in git(repo.main_worktree, "remote").stdout.split() or ["origin"]:
         ref = f"refs/remotes/{remote}/{branch}"
         if git(repo.main_worktree, "show-ref", "--verify", "-q", ref, check=False).returncode == 0:
-            print(
-                f"wtsh: creating {branch} from HEAD; "
-                f"use --from {remote}/{branch} to start from the remote branch",
-                file=sys.stderr,
+            log.warning(
+                "creating %s from HEAD; use --from %s/%s to start from the remote branch",
+                branch,
+                remote,
+                branch,
             )
             return
 
@@ -274,7 +284,7 @@ def _roll_back(repo: Repo, store: Store, opened: _Opened) -> None:
             repo.main_worktree, "worktree", "remove", "--force", str(ws.path), check=False
         )
         if removed.returncode != 0:
-            print(f"wtsh: kept {ws.path}: {removed.stderr.strip()}", file=sys.stderr)
+            log.warning("kept %s: %s", ws.path, removed.stderr.strip())
         else:
             opened.setup_lock.mark_unfinished(False)
             if opened.new_branch:

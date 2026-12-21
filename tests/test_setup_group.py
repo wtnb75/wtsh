@@ -79,10 +79,13 @@ def test_stop_group_tolerates_eperm_from_killpg(monkeypatch):
 def run_with_script(repo, tmp_path, setup, steps):
     """Run wtsh on a terminal; `steps` maps a text it printed to the bytes to send."""
     (repo / ".wtsh.toml").write_text(f'setup = ["""{setup}"""]\n')
+    # The setup command is logged at INFO, and the terminal carries stderr too: its text
+    # would match a marker before the command runs. Keep INFO out of this terminal.
+    env = {**os.environ, "WTSH_LOG_LEVEL": "WARNING"}
     pid, fd = pty.fork()
     if pid == 0:
         os.chdir(repo)
-        os.execv(sys.executable, [*WTSH, "run", "-n", "a", "--", "true"])
+        os.execve(sys.executable, [*WTSH, "run", "-n", "a", "--", "true"], env)
     output, pending = b"", dict(steps)
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:

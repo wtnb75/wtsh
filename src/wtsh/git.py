@@ -1,11 +1,14 @@
 """Thin wrappers around the git command line."""
 
+import logging
 import os
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
 from .errors import WtshError
+
+log = logging.getLogger(__name__)
 
 # Variables that would redirect git away from the directory we run it in.
 GIT_LOCAL_VARS = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR")
@@ -39,6 +42,7 @@ class Worktree:
 def git(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
     env = {k: v for k, v in os.environ.items() if k not in GIT_LOCAL_VARS}
     env["LC_ALL"] = "C"
+    log.debug("git %s (in %s)", " ".join(args), cwd)
     try:
         result = subprocess.run(
             ["git", *args],

@@ -1,10 +1,11 @@
 """`wtsh list` and `wtsh remove`."""
 
+import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from .cleanup import Prompt, note, remove_worktree_and_branch
+from .cleanup import Prompt, remove_worktree_and_branch
 from .errors import WtshError
 from .git import (
     Repo,
@@ -16,6 +17,8 @@ from .git import (
 )
 from .state import Record, Store, validate_name
 from .workspace import current_record_branch
+
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -66,7 +69,7 @@ def remove(
         try:
             ok = _remove(repo, store, name, force, delete_branch, prompt) and ok
         except (WtshError, OSError) as e:
-            note(f"{name}: {e}")
+            log.error("%s: %s", name, e)
             ok = False
     return ok
 
@@ -125,8 +128,10 @@ def _forget(
     if current_record_branch(repo, store, record):
         if delete_branch and record.owns_branch:
             git(main, "branch", "-D", record.branch)
-            note(f"deleted branch {record.branch}")
+            log.info("deleted branch %s", record.branch)
         else:
-            note(f"kept branch {record.branch}; use it again with: wtsh run -b {record.branch}")
+            log.warning(
+                "kept branch %s; use it again with: wtsh run -b %s", record.branch, record.branch
+            )
     store.delete(record.name)
     return True

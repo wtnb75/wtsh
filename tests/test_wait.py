@@ -11,7 +11,7 @@ from test_cli_run import WTSH, run_on_pty, wtsh
 from wtsh.git import discover
 from wtsh.state import Store
 
-WAITING = "wtsh: waiting for a to be set up"
+WAITING = "INFO wtsh.workspace: waiting for a to be set up"
 
 
 def wait_for(condition):

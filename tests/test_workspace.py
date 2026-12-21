@@ -147,10 +147,10 @@ def test_new_branch_given_by_b_is_owned(repo, store):
     assert store.load("t").owns_branch
 
 
-def test_remote_only_branch_prints_hint(repo, store, capsys):
+def test_remote_only_branch_prints_hint(repo, store, caplog):
     git(repo, "update-ref", "refs/remotes/origin/x", "HEAD")
     run(repo, store, branch="x")
-    assert "--from origin/x" in capsys.readouterr().err
+    assert "--from origin/x" in caplog.text
 
 
 @pytest.mark.parametrize(

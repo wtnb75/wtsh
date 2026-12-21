@@ -2,15 +2,17 @@
 
 import argparse
 import json
+import logging
 import os
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from .cleanup import cleanup, note, terminal_prompt
+from .cleanup import cleanup, terminal_prompt
 from .config import child_env
 from .errors import WtshError
 from .git import Repo, current_branch, discover
+from .logs import setup_logging
 from .manage import list_entries, remove
 from .runner import run_child, start_dir
 from .signals import Terminated
@@ -18,6 +20,8 @@ from .state import Store
 from .workspace import RunOptions, prepare
 
 ERROR_EXIT = 125
+
+log = logging.getLogger(__name__)
 
 
 class _Parser(argparse.ArgumentParser):
@@ -31,7 +35,7 @@ def _parser() -> _Parser:
     run = commands.add_parser(
         "run",
         help="run a command in a worktree",
-        usage="wtsh run [-n NAME] [--from REF] [-b BRANCH] [-w PATH] -- CMD [ARG ...]",
+        usage="wtsh run [-v|-q] [-n NAME] [--from REF] [-b BRANCH] [-w PATH] -- CMD [ARG ...]",
     )
     run.add_argument("-n", dest="name", help="create or resume the worktree NAME")
     run.add_argument("--from", dest="from_ref", metavar="REF", help="start point of a new branch")
@@ -51,6 +55,11 @@ def _parser() -> _Parser:
     rm.add_argument(
         "-D", dest="delete_branch", action="store_true", help="also delete branches with commits"
     )
+    for sub in (run, list_cmd, rm):
+        sub.add_argument("-v", dest="verbose", action="count", default=0, help="more messages")
+        sub.add_argument(
+            "-q", dest="quiet", action="count", default=0, help="fewer messages (-qq: errors only)"
+        )
     return parser
 
 
@@ -97,7 +106,7 @@ def _run(repo: Repo, store: Store, opts: RunOptions, command: Sequence[str]) -> 
         try:
             cleanup(repo, store, ws, None if interrupted else terminal_prompt())
         except (WtshError, OSError) as e:
-            note(f"cleanup failed, kept {ws.path}: {e}")
+            log.error("cleanup failed, kept %s: %s", ws.path, e)
     return result.code
 
 
@@ -108,8 +117,11 @@ def main(argv: list[str] | None = None) -> int:
     if separated:
         at = argv.index("--")
         argv, command = argv[:at], argv[at + 1 :]
+    configured = False
     try:
         args = _parser().parse_args(argv)
+        setup_logging(args.verbose - args.quiet, os.environ)
+        configured = True
         if args.command == "run" and not command:
             raise WtshError("usage: wtsh run [options] -- CMD [ARG ...]")
         repo = discover(Path.cwd())
@@ -130,7 +142,9 @@ def main(argv: list[str] | None = None) -> int:
         opts = RunOptions(args.name, args.from_ref, args.branch, args.worktree)
         return _run(repo, store, opts, command)
     except (WtshError, OSError) as e:
-        note(str(e))
+        if not configured:
+            setup_logging(0, os.environ)
+        log.error("%s", e)
         return ERROR_EXIT
     except Terminated as e:
         return 128 + e.signum
