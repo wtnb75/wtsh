@@ -23,6 +23,8 @@ def isolated_env(monkeypatch):
             monkeypatch.delenv(key)
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
     monkeypatch.setenv("GIT_CONFIG_SYSTEM", os.devnull)
+    # The user's global ignore file (~/.config/git/ignore) must not affect the tests.
+    monkeypatch.setenv("XDG_CONFIG_HOME", os.devnull)
     for role in ("AUTHOR", "COMMITTER"):
         monkeypatch.setenv(f"GIT_{role}_NAME", "t")
         monkeypatch.setenv(f"GIT_{role}_EMAIL", "t@example.com")

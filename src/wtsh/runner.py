@@ -31,7 +31,7 @@ def start_dir(repo_toplevel: Path, cwd: Path, workspace: Path) -> Path:
     return workspace
 
 
-def _save_terminal():
+def save_terminal():
     try:
         fd = sys.stdin.fileno()
         # A background wtsh must not touch a terminal that belongs to someone else.
@@ -42,7 +42,7 @@ def _save_terminal():
         return None
 
 
-def _restore_terminal(saved) -> None:
+def restore_terminal(saved) -> None:
     if saved is None:
         return
     fd, attributes, flags = saved
@@ -73,7 +73,7 @@ def run_child(argv: Sequence[str], cwd: Path, env: Mapping[str, str]) -> ChildRe
 
     previous = {}
     handlers = {**dict.fromkeys(_WAITED_OUT, wait_out), **dict.fromkeys(_FORWARDED, forward)}
-    saved = _save_terminal()
+    saved = save_terminal()
     try:
         for signum, handler in handlers.items():
             # An ignored signal stays ignored, for wtsh and for the child.
@@ -92,5 +92,5 @@ def run_child(argv: Sequence[str], cwd: Path, env: Mapping[str, str]) -> ChildRe
     finally:
         for signum, handler in previous.items():
             signal.signal(signum, handler)
-        _restore_terminal(saved)
+        restore_terminal(saved)
     return ChildResult(128 - code if code < 0 else code, bool(received))
