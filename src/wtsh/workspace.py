@@ -66,7 +66,8 @@ def current_record_branch(repo: Repo, store: Store, record: Record) -> str | Non
 
 def prepare(repo: Repo, store: Store, opts: RunOptions) -> Workspace:
     ws = _prepare(repo, store, opts)
-    log.info("worktree %s on branch %s", ws.path, current_branch(ws.path) or "(detached HEAD)")
+    if log.isEnabledFor(logging.INFO):
+        log.info("worktree %s on branch %s", ws.path, current_branch(ws.path) or "(detached HEAD)")
     return ws
 
 

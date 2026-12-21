@@ -1,5 +1,8 @@
 import json
 import logging
+import os
+import pty
+import select
 import subprocess
 import sys
 
@@ -57,7 +60,6 @@ def test_list_table_is_on_stdout_at_any_level(repo):
 
 
 def run_with_env(repo, level, *args):
-    import os
 
     env = {**os.environ, "WTSH_LOG_LEVEL": level}
     return subprocess.run(
@@ -101,8 +103,6 @@ def test_env_level_reaches_child_and_nested_wtsh(repo):
 
 
 def test_qq_keeps_prompt_and_child_output(repo):
-    import os
-    import pty
 
     pid, fd = pty.fork()
     if pid == 0:
@@ -124,7 +124,6 @@ def test_qq_keeps_prompt_and_child_output(repo):
             ],
         )
     chunks = []
-    import select
 
     answered = False
     while True:
