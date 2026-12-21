@@ -232,3 +232,31 @@ def test_w_on_managed_worktree_holds_its_lock(repo, store):
     ws = run(repo, store, worktree=str(first.path))
     assert (ws.name, ws.cleanup) == ("a", False)
     assert store.is_running("a")
+
+
+def test_name_differing_only_in_case_from_a_record_is_rejected(repo, store):
+    done(run(repo, store, name="Foo"))
+    with pytest.raises(WtshError, match="differs only in case from Foo"):
+        run(repo, store, name="foo")
+    assert [r.name for r in store.all()] == ["Foo"]
+
+
+def test_exact_name_still_resumes(repo, store):
+    done(run(repo, store, name="Foo"))
+    ws = run(repo, store, name="Foo")
+    assert ws.name == "Foo"
+    done(ws)
+
+
+def test_name_differing_only_in_case_from_a_branch_is_rejected(repo, store):
+    git(repo, "branch", "wtsh/Bar")
+    with pytest.raises(WtshError, match="differs only in case from wtsh/Bar"):
+        run(repo, store, name="bar")
+    assert store.all() == []
+
+
+def test_new_b_branch_differing_only_in_case_is_rejected(repo, store):
+    git(repo, "branch", "Topic")
+    with pytest.raises(WtshError, match="differs only in case from Topic"):
+        run(repo, store, name="t", branch="topic")
+    assert store.all() == []

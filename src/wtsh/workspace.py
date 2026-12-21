@@ -9,6 +9,7 @@ from .config import Config, child_env, copy_files, load_config, run_setup
 from .errors import WtshError
 from .git import (
     Repo,
+    branch_differing_in_case,
     branch_exists,
     current_branch,
     git,
@@ -182,6 +183,10 @@ def _exclude_worktree_dir(repo: Repo) -> None:
 
 def _open(repo: Repo, store: Store, name: str, opts: RunOptions) -> _Opened:
     record = store.load(name)
+    # On a case-insensitive filesystem `load` may find the record of a name that differs in case.
+    for other in store.all():
+        if other.name != name and other.name.casefold() == name.casefold():
+            raise WtshError(f"{name} differs only in case from {other.name}; use another name")
     if record:
         return _resume(repo, store, record, opts)
     return _create(repo, store, name, opts)
@@ -212,6 +217,10 @@ def _resume(repo: Repo, store: Store, record: Record, opts: RunOptions) -> _Open
 
 def _create(repo: Repo, store: Store, name: str, opts: RunOptions) -> _Opened:
     main = repo.main_worktree
+    wanted = opts.branch if opts.branch is not None else f"wtsh/{name}"
+    clash = branch_differing_in_case(main, wanted)
+    if clash is not None:
+        raise WtshError(f"branch {wanted} differs only in case from {clash}; use another name")
     existing = opts.branch is not None and branch_exists(main, opts.branch)
     if existing:
         branch = opts.branch
