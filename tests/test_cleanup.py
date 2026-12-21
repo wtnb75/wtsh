@@ -71,6 +71,42 @@ def test_detached_commit_is_kept(repo, store):
     assert ws.path.exists()
 
 
+def detach_commit_and_return(ws):
+    branch = git(ws.path, "symbolic-ref", "--short", "HEAD")
+    git(ws.path, "switch", "--detach")
+    commit(ws.path, "lost")
+    lost = git(ws.path, "rev-parse", "HEAD")
+    git(ws.path, "switch", branch)
+    return lost
+
+
+def test_detached_commit_then_branch_is_kept_with_hash(repo, store, capsys):
+    ws = start(repo, store)
+    lost = detach_commit_and_return(ws)
+    assert finish(repo, store, ws, True) == []
+    assert ws.path.exists()
+    assert lost in capsys.readouterr().err
+
+
+def test_kept_worktree_is_removed_once_commit_is_reachable(repo, store):
+    ws = start(repo, store)
+    lost = detach_commit_and_return(ws)
+    finish(repo, store, ws)
+    assert ws.path.exists()
+    git(ws.path, "branch", "saved", lost)
+    finish(repo, store, start(repo, store))
+    assert not ws.path.exists()
+
+
+def test_amend_on_branch_is_cleaned_up(repo, store, capsys):
+    ws = start(repo, store)
+    commit(ws.path, "work")
+    git(ws.path, "commit", "--amend", "-m", "again")
+    finish(repo, store, ws)
+    assert not ws.path.exists()
+    assert "detached" not in capsys.readouterr().err
+
+
 def test_rebase_in_progress_asks(repo, store):
     ws = start(repo, store)
     admin = git(ws.path, "rev-parse", "--absolute-git-dir")
