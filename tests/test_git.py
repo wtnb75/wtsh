@@ -39,6 +39,12 @@ def test_discover_rejects_unusable(tmp_path, setup):
         discover(tmp_path)
 
 
+def test_discover_bare_message(tmp_path):
+    git(tmp_path, "init", "--bare")
+    with pytest.raises(WtshError, match="bare repositories are not supported"):
+        discover(tmp_path)
+
+
 def test_list_worktrees(repo, tmp_path):
     git(repo, "worktree", "add", "--detach", str(tmp_path / "a b"))
     main, other = list_worktrees(repo)
