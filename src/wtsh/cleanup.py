@@ -32,7 +32,10 @@ def terminal_prompt() -> Prompt | None:
             print(f"{message} [y/N] ", end="", file=sys.stderr, flush=True)
             return sys.stdin.readline().strip().lower() in ("y", "yes")
         except KeyboardInterrupt:
-            print(file=sys.stderr)
+            try:
+                print(file=sys.stderr)
+            except OSError:
+                pass  # the terminal is gone: go on with the cleanup
             return False
         except (OSError, termios.error):
             return False
