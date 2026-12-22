@@ -76,19 +76,36 @@ def test_stop_group_tolerates_eperm_from_killpg(monkeypatch):
     assert process.poll() is not None
 
 
-def run_with_script(repo, tmp_path, setup, steps):
-    """Run wtsh on a terminal; `steps` maps a text it printed to the bytes to send."""
+def run_with_script(repo, tmp_path, setup, steps, timeout=60):
+    """Run wtsh on a terminal and send input once it is ready for it.
+
+    `steps` maps a trigger to the bytes to send. A `str` trigger is the name of a marker file in
+    `tmp_path` that the setup command creates: it proves the setup is really running, whatever
+    the speed of the machine. A `bytes` trigger is a text wtsh itself prints (its own prompt,
+    which comes after the setup is over, so no setup command can mark it).
+    If the deadline passes, wtsh is killed and the test fails with the output seen so far.
+    """
     (repo / ".wtsh.toml").write_text(f'setup = ["""{setup}"""]\n')
-    # The setup command is logged at INFO, and the terminal carries stderr too: its text
-    # would match a marker before the command runs. Keep INFO out of this terminal.
     env = {**os.environ, "WTSH_LOG_LEVEL": "WARNING"}
     pid, fd = pty.fork()
     if pid == 0:
         os.chdir(repo)
         os.execve(sys.executable, [*WTSH, "run", "-n", "a", "--", "true"], env)
     output, pending = b"", dict(steps)
-    deadline = time.monotonic() + 30
-    while time.monotonic() < deadline:
+    timed_out = False
+    deadline = time.monotonic() + timeout
+    while True:
+        for trigger in list(pending):
+            if isinstance(trigger, str):
+                ready = (tmp_path / trigger).exists()
+            else:
+                ready = trigger in output
+            if ready:
+                os.write(fd, pending.pop(trigger))
+        if time.monotonic() >= deadline:
+            timed_out = True
+            os.kill(pid, signal.SIGKILL)
+            break
         if not select.select([fd], [], [], 0.1)[0]:
             continue
         try:
@@ -98,13 +115,13 @@ def run_with_script(repo, tmp_path, setup, steps):
         if not chunk:
             break
         output += chunk
-        for text in list(pending):
-            if text in output:
-                os.write(fd, pending.pop(text))
-    else:
-        os.kill(pid, 9)
     _, status = os.waitpid(pid, 0)
     os.close(fd)
+    if timed_out:
+        pytest.fail(
+            f"wtsh timed out and was killed; still waiting for {list(pending)!r}; "
+            f"output so far: {output!r}"
+        )
     return output, os.waitstatus_to_exitcode(status)
 
 
@@ -112,8 +129,8 @@ def test_setup_reads_the_terminal_and_gives_it_back(repo, tmp_path):
     output, _ = run_with_script(
         repo,
         tmp_path,
-        "echo ready-to-read; read x; echo $x > got",
-        {b"ready-to-read": b"hello\n", b"[y/N]": b"n\n"},
+        f"touch '{tmp_path}/reading'; read x; echo $x > got",
+        {"reading": b"hello\n", b"[y/N]": b"n\n"},
     )
     assert b"[y/N]" in output  # the prompt needs the terminal back in wtsh
     assert (repo / ".wtsh" / "a" / "got").read_text() == "hello\n"
@@ -121,7 +138,7 @@ def test_setup_reads_the_terminal_and_gives_it_back(repo, tmp_path):
 
 def test_ctrl_c_during_setup_rolls_back(repo, tmp_path):
     _, code = run_with_script(
-        repo, tmp_path, "echo ready-to-stop; sleep 30", {b"ready-to-stop": b"\x03"}
+        repo, tmp_path, f"touch '{tmp_path}/running'; sleep 30", {"running": b"\x03"}
     )
     assert code == 130
     assert_rolled_back(repo)
@@ -131,8 +148,13 @@ def test_ctrl_c_handled_by_setup_with_status_130_still_means_interrupt(repo, tmp
     _, code = run_with_script(
         repo,
         tmp_path,
-        "trap 'exit 130' INT; echo ready-to-stop; sleep 30 & wait",
-        {b"ready-to-stop": b"\x03"},
+        f"trap 'exit 130' INT; touch '{tmp_path}/running'; sleep 30 & wait",
+        {"running": b"\x03"},
     )
     assert code == 130
     assert_rolled_back(repo)
+
+
+def test_run_with_script_fails_with_output_when_the_deadline_passes(repo, tmp_path):
+    with pytest.raises(pytest.fail.Exception, match=r"timed out.*never-made.*seen-text"):
+        run_with_script(repo, tmp_path, "echo seen-text; sleep 5", {"never-made": b"x"}, timeout=2)
