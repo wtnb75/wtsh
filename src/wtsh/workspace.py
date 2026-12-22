@@ -188,8 +188,27 @@ def _exclude_worktree_dir(repo: Repo) -> None:
     path.write_text(f"{text}{separator}{line}\n", errors="surrogateescape")
 
 
+def unmarked_worktrees(repo: Repo, store: Store) -> dict[str, Path]:
+    """Worktrees under .wtsh/ that have no marker: wtsh was killed while creating them."""
+    root = repo.main_worktree / WORKTREE_DIR
+    found = {}
+    for worktree in list_worktrees(repo.main_worktree):
+        path = worktree.path
+        if path.parent != root or not path.is_dir():
+            continue
+        try:
+            marked = store.name_of(path) is not None
+        except WtshError:
+            marked = False
+        if not marked:
+            found[path.name] = path
+    return found
+
+
 def _open(repo: Repo, store: Store, name: str, opts: RunOptions) -> _Opened:
     record = store.load(name)
+    # No worktree carries a marker named `name`, yet `.wtsh/<name>` is a registered worktree.
+    # The cheap marker lookup goes first; git is asked only when it finds none.
     stray = repo.main_worktree / WORKTREE_DIR / name
     if (
         store.find_worktree(name) is None

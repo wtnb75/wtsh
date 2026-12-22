@@ -13,7 +13,9 @@ from wtsh.git import (
     is_ancestor,
     is_dirty,
     list_worktrees,
+    unsaved_work,
     was_renamed_from,
+    without_git_local_vars,
 )
 from wtsh.git import git as wtsh_git
 
@@ -94,6 +96,25 @@ def test_git_local_vars_match_git_list():
         ["git", "rev-parse", "--local-env-vars"], capture_output=True, text=True, check=True
     ).stdout.split()
     assert set(GIT_LOCAL_VARS) == set(out) - {"GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"}
+
+
+def test_without_git_local_vars_drops_only_local_vars():
+    env = {"GIT_DIR": "/x", "GIT_CONFIG_COUNT": "1", "PATH": "/bin"}
+    assert without_git_local_vars(env) == {"GIT_CONFIG_COUNT": "1", "PATH": "/bin"}
+    assert "GIT_DIR" in env  # the input is not modified
+
+
+def test_unsaved_work(repo):
+    assert unsaved_work(repo) == ([], False)
+    (repo / "new").write_text("x")
+    assert unsaved_work(repo) == ([], True)
+    (repo / "new").unlink()
+    git(repo, "switch", "--detach")
+    commit(repo, "a")
+    lost, dirty = unsaved_work(repo)
+    assert len(lost) == 1 and not dirty
+    (repo / ".git" / "MERGE_HEAD").write_text(git(repo, "rev-parse", "HEAD") + "\n")
+    assert unsaved_work(repo)[1]
 
 
 def test_git_keeps_user_config_params(repo, monkeypatch):
