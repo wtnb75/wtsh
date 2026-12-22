@@ -19,6 +19,7 @@ def test_child_keeps_the_lock_after_wtsh_is_killed(repo, tmp_path):
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
+        start_new_session=True,
     )
     try:
         for _ in range(100):
@@ -40,6 +41,10 @@ def test_child_keeps_the_lock_after_wtsh_is_killed(repo, tmp_path):
         assert path is not None and path.is_dir()
         assert store.load("orphan") is not None
     finally:
+        # Stop wtsh and its child even when `started` never appeared.
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(wtsh.pid, signal.SIGKILL)
+        wtsh.wait()
         if started.exists():
             with contextlib.suppress(ProcessLookupError, ValueError):
                 os.kill(int(started.read_text()), signal.SIGKILL)

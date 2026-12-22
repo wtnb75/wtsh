@@ -5,6 +5,7 @@ import pytest
 from conftest import commit, git
 
 from wtsh.cli import main
+from wtsh.errors import WtshError
 from wtsh.git import branch_exists, discover
 from wtsh.manage import list_entries, remove
 from wtsh.state import Store
@@ -194,9 +195,9 @@ def test_unmarked_worktree_is_broken_and_removable(repo, store, record):
     assert branch_exists(repo, "wtsh/o") is (not record)
 
 
-def test_broken_run_points_to_remove(repo, store, capsys):
+def test_broken_run_points_to_remove(repo, store):
     _orphan(repo, store, "o")
-    with pytest.raises(Exception, match="wtsh remove o"):
+    with pytest.raises(WtshError, match="wtsh remove o"):
         make(repo, store, "o")
 
 

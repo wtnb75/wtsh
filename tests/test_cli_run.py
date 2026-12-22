@@ -124,10 +124,9 @@ def test_invalid_glob_creates_nothing_and_errors_125(repo):
 
 
 def test_double_star_as_whole_element_copies(repo):
-    (repo / ".env").write_text("secret")
-    git(repo, "add", ".env")
-    git(repo, "commit", "-m", "env")
+    (repo / "sub").mkdir()
+    (repo / "sub" / "a").write_text("secret")
     (repo / ".wtsh.toml").write_text('copy = ["**/a"]\n')
-    result = wtsh(repo, "run", "-n", "a", "--", "true")
+    result = wtsh(repo, "run", "-n", "a", "--", "cat", "sub/a")
     assert result.returncode == 0
-    assert not (repo / ".wtsh" / "a").exists()
+    assert result.stdout == "secret"
