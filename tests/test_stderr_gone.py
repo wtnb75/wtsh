@@ -2,7 +2,7 @@ import os
 import signal
 import subprocess
 
-from test_cli_run import WTSH
+from conftest import WTSH
 
 from wtsh.git import branch_exists, discover, list_worktrees
 from wtsh.state import Store

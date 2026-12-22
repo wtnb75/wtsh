@@ -1,8 +1,7 @@
 import signal
 
 import pytest
-from conftest import commit, git
-from test_cli_run import run_on_pty, wtsh
+from conftest import commit, git, run_on_pty, wtsh
 
 from wtsh.git import branch_exists, discover, list_worktrees
 from wtsh.state import Store
@@ -37,6 +36,8 @@ def test_prompt_waits_when_child_leaves_stdin_nonblocking(repo):
     script = "import os; os.set_blocking(0, False); open('f', 'w').close()"
     import sys
 
-    output = run_on_pty(repo, ["run", "-n", "a", "--", sys.executable, "-c", script], b"y\n")
+    output, _ = run_on_pty(
+        repo, ["run", "-n", "a", "--", sys.executable, "-c", script], {b"[y/N]": b"y\n"}
+    )
     assert b"[y/N]" in output
     assert not (repo / ".wtsh" / "a").exists()

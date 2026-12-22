@@ -1,13 +1,11 @@
 import json
 import logging
 import os
-import pty
-import select
 import subprocess
 import sys
 
 import pytest
-from test_cli_run import wtsh
+from conftest import run_on_pty, wtsh
 
 from wtsh.logs import level_for, setup_logging
 
@@ -103,45 +101,11 @@ def test_env_level_reaches_child_and_nested_wtsh(repo):
 
 
 def test_qq_keeps_prompt_and_child_output(repo):
-
-    pid, fd = pty.fork()
-    if pid == 0:
-        os.chdir(repo)
-        os.execv(
-            sys.executable,
-            [
-                sys.executable,
-                "-m",
-                "wtsh",
-                "run",
-                "-qq",
-                "-n",
-                "a",
-                "--",
-                "sh",
-                "-c",
-                "echo out; echo err >&2; echo x > dirty",
-            ],
-        )
-    chunks = []
-
-    answered = False
-    while True:
-        ready, _, _ = select.select([fd], [], [], 20)
-        if not ready:
-            break
-        try:
-            data = os.read(fd, 4096)
-        except OSError:
-            break
-        if not data:
-            break
-        chunks.append(data)
-        if b"[y/N]" in b"".join(chunks) and not answered:
-            os.write(fd, b"y\n")
-            answered = True
-    os.waitpid(pid, 0)
-    text = b"".join(chunks).decode(errors="replace")
+    command = "echo out; echo err >&2; echo x > dirty"
+    output, _ = run_on_pty(
+        repo, ["run", "-qq", "-n", "a", "--", "sh", "-c", command], {b"[y/N]": b"y\n"}
+    )
+    text = output.decode(errors="replace")
     assert "has uncommitted work. Delete it? [y/N]" in text
     assert "out" in text and "err" in text
     assert "INFO" not in text and "WARNING" not in text
