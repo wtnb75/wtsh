@@ -3,6 +3,7 @@
 import logging
 import os
 import subprocess
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -55,8 +56,13 @@ class Worktree:
     prunable: bool
 
 
+def without_git_local_vars(env: Mapping[str, str]) -> dict[str, str]:
+    """Copy `env` without the variables that would redirect git away from its directory."""
+    return {k: v for k, v in env.items() if k not in GIT_LOCAL_VARS}
+
+
 def git(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
-    env = {k: v for k, v in os.environ.items() if k not in GIT_LOCAL_VARS}
+    env = without_git_local_vars(os.environ)
     env["LC_ALL"] = "C"
     log.debug("git %s (in %s)", " ".join(args), cwd)
     try:
@@ -152,6 +158,11 @@ def is_dirty(wt: Path) -> bool:
 def in_progress(wt: Path) -> bool:
     git_dir = Path(_output(wt, "rev-parse", "--absolute-git-dir"))
     return any((git_dir / marker).exists() for marker in IN_PROGRESS_MARKERS)
+
+
+def unsaved_work(wt: Path) -> tuple[list[str], bool]:
+    """What cleaning up would lose: (lost commits, uncommitted work or operation in progress)."""
+    return lost_commits(wt), is_dirty(wt) or in_progress(wt)
 
 
 def has_unreachable_commits(wt: Path) -> bool:

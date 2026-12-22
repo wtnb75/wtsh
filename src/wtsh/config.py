@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from .errors import WtshError
-from .git import GIT_LOCAL_VARS, git
+from .git import git, without_git_local_vars
 from .logs import ENV_VAR as LOG_LEVEL_VAR
 from .runner import restore_terminal, save_terminal
 from .signals import uninterrupted
@@ -183,8 +183,8 @@ def child_env(
     # WTSH_LOG_LEVEL stays, so that a nested wtsh logs the same way.
     env = {
         k: v
-        for k, v in base.items()
-        if (not k.startswith("WTSH_") or k == LOG_LEVEL_VAR) and k not in GIT_LOCAL_VARS
+        for k, v in without_git_local_vars(base).items()
+        if not k.startswith("WTSH_") or k == LOG_LEVEL_VAR
     }
     values = {"WTSH_NAME": name, "WTSH_PATH": path, "WTSH_ROOT": root, "WTSH_BRANCH": branch}
     env.update({k: str(v) for k, v in values.items() if v is not None})

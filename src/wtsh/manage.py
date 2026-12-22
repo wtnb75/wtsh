@@ -11,14 +11,11 @@ from .git import (
     Repo,
     current_branch,
     git,
-    in_progress,
     is_ancestor,
-    is_dirty,
-    list_worktrees,
-    lost_commits,
+    unsaved_work,
 )
 from .state import Record, Store, validate_name
-from .workspace import WORKTREE_DIR, current_record_branch
+from .workspace import current_record_branch, unmarked_worktrees
 
 log = logging.getLogger(__name__)
 
@@ -29,23 +26,6 @@ class Entry:
     branch: str
     state: str
     path: Path | None
-
-
-def unmarked_worktrees(repo: Repo, store: Store) -> dict[str, Path]:
-    """Worktrees under .wtsh/ that have no marker: wtsh was killed while creating them."""
-    root = repo.main_worktree / WORKTREE_DIR
-    found = {}
-    for worktree in list_worktrees(repo.main_worktree):
-        path = worktree.path
-        if path.parent != root or not path.is_dir():
-            continue
-        try:
-            marked = store.name_of(path) is not None
-        except WtshError:
-            marked = False
-        if not marked:
-            found[path.name] = path
-    return found
 
 
 def _locate(repo: Repo, store: Store, name: str) -> Path | None:
@@ -72,9 +52,10 @@ def _state(
     branch = current_record_branch(repo, store, record)
     if path is None:
         return ("branch-only" if branch else "missing"), None
-    if is_dirty(path) or in_progress(path):
+    lost, dirty = unsaved_work(path)
+    if dirty:
         return "dirty", path
-    if lost_commits(path):
+    if lost:
         return "committed", path
     tip = f"refs/heads/{branch}" if branch else git(path, "rev-parse", "HEAD").stdout.strip()
     return ("clean" if is_ancestor(repo.main_worktree, tip, record.base) else "committed"), path
@@ -137,13 +118,12 @@ def _remove(
         present = path is not None and path.is_dir()
         dirty = False
         if present and not force:
-            lost = lost_commits(path)
+            lost, dirty = unsaved_work(path)
             if lost:
                 raise WtshError(
                     f"commits made on a detached HEAD are on no branch: {' '.join(lost)}; "
                     "use -f to discard them"
                 )
-            dirty = is_dirty(path) or in_progress(path)
             if dirty and not (prompt and prompt(f"wtsh: {path} has uncommitted work. Delete it?")):
                 raise WtshError("it has uncommitted work; use -f to delete it")
         with store.mutex():
