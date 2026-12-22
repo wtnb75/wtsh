@@ -207,7 +207,14 @@ def unmarked_worktrees(repo: Repo, store: Store) -> dict[str, Path]:
 
 def _open(repo: Repo, store: Store, name: str, opts: RunOptions) -> _Opened:
     record = store.load(name)
-    if name in unmarked_worktrees(repo, store):
+    # No worktree carries a marker named `name`, yet `.wtsh/<name>` is a registered worktree.
+    # The cheap marker lookup goes first; git is asked only when it finds none.
+    stray = repo.main_worktree / WORKTREE_DIR / name
+    if (
+        store.find_worktree(name) is None
+        and stray.is_dir()
+        and stray in [w.path for w in list_worktrees(repo.main_worktree)]
+    ):
         raise WtshError(
             f"{name} is broken (wtsh was killed while creating it); run: wtsh remove {name}"
         )
