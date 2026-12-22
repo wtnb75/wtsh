@@ -148,6 +148,14 @@ class Store:
         finally:
             probe.close()
 
+    def is_unfinished(self, name: str) -> bool:
+        """Check whether a killed run left `name` half set up. Call this while holding mutex()."""
+        probe = self.setup_lock(name)
+        try:
+            return probe.is_unfinished()
+        finally:
+            probe.close()
+
     def _admin_dir(self, worktree: Path) -> Path:
         return Path(git(worktree, "rev-parse", "--absolute-git-dir").stdout.rstrip("\n"))
 
