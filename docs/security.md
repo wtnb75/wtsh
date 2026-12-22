@@ -11,9 +11,9 @@
   - `NAME` は `validate_name` で検証する。`-b BRANCH` と `--from REF` は wtsh では形を検証せず、git に渡す。
   - `-- CMD ARG ...` はそのまま子プロセスとして実行する (シェルを通さない)。
 - リポジトリの設定ファイル
-  - `.wtsh.toml` の `copy` (glob の配列) と `setup` (シェルのコマンドの配列)。読む場所は、実行した場所の worktree のトップ (`repo.toplevel`)。
+  - `.wtsh.toml` の `copy` (glob の配列)、`setup`、`before`、`after`、`teardown` (どれもシェルのコマンドの配列)。読む場所は、実行した場所の worktree のトップ (`repo.toplevel`)。
   - `.worktreeinclude`: `copy` に加えてコピーするファイルのパターン (git の ignore の書式)。
-  - `setup` は `sh -c` で実行する。つまり、`.wtsh.toml` を書ける人は、wtsh を動かす人の権限で任意のコマンドを実行できる。
+  - `setup`、`before`、`after`、`teardown` は `sh -c` で実行する。つまり、`.wtsh.toml` を書ける人は、wtsh を動かす人の権限で任意のコマンドを実行できる。`before` と `after` は毎回の `run` で、`teardown` は `run` の後片付けと `wtsh remove` で worktree を削除する直前に実行する。`wtsh remove` の `teardown` は、`remove` を実行した場所の `.wtsh.toml` を読む。
 - 環境変数
   - `WTSH_LOG_LEVEL`。`GIT_*` (git の呼び出しと子プロセスへ渡す前に、リポジトリ固有のものは取り除く)。`WTSH_*` (子プロセスに渡す前に取り除く)。
 - git の出力 (`worktree list`、`rev-parse`、`reflog`、`for-each-ref` など)。ブランチ名やパスに任意の文字が入りうる。
@@ -26,7 +26,7 @@
 - 信頼するもの: wtsh を動かす人本人、その人のシェルと環境、`git` の実行ファイル、動かした場所のリポジトリの `.git`。
 - 信頼しないもの (内容を検証する): `NAME`、`-b`、`--from`、`copy` のパターン、コピー元のファイルの種類 (シンボリックリンクなど)。
 - 信頼の境界をまたぐ操作:
-  - 別の人や別のブランチが書いた `.wtsh.toml` を持つリポジトリで `wtsh run` を動かす操作。`setup` が実行されるので、そのリポジトリのコードを動かすのと同じ信頼が要る。wtsh はこれを防がない。
+  - 別の人や別のブランチが書いた `.wtsh.toml` を持つリポジトリで `wtsh run` や `wtsh remove` を動かす操作。`setup` などのコマンドが実行されるので、そのリポジトリのコードを動かすのと同じ信頼が要る。wtsh はこれを防がない。
   - `copy` で、リポジトリの外のファイルを worktree にコピーさせたり、worktree の外に書かせたりする操作。
   - `.git/wtsh/` を他のユーザーが書ける状態にすること。
 
@@ -40,7 +40,7 @@
 - 排他と一貫性: リポジトリ全体の mutex (`repo.lock`) と、worktree ごとの `flock` (セッションのロック、setup のロック)。記録の保存は一時ファイルに書いてから `os.replace` する。
 - 後片付けでの作業の保護: 未コミットの変更、進行中の rebase や merge、detached HEAD で作ったどの branch にもないコミットがあれば、worktree を消さない (確認するか、残す)。branch は wtsh が作ったものだけを、何も失わないときだけ消す。
 - 設定の検査: `.wtsh.toml` の未知のキーと型の誤りを拒む。
-- 子プロセスと setup のコマンド: setup は独立したプロセスグループで動かし、中断時はグループ全体を止める。シグナルは子に転送する。
+- 子プロセスと setup などのコマンド: setup、before、after、teardown は独立したプロセスグループで動かし、中断時はグループ全体を止める。before、after、teardown の失敗は警告にとどめ、コマンドの終了コードを変えない。teardown は repo の mutex を持たずに実行する (その中から wtsh を呼んでも止まらない)。シグナルは子に転送する。
 - CI: `permissions: contents: read`。`pull_request_target` は使わない。シークレットは使わない。
 
 ## 守るもの
@@ -52,7 +52,7 @@
 
 ## 対象外
 
-- 悪意のある `.wtsh.toml` や `setup` のコマンドからの防御 (書き手を信頼する前提)。
+- 悪意のある `.wtsh.toml` や `setup`、`before`、`after`、`teardown` のコマンドからの防御 (書き手を信頼する前提)。
 - 悪意のあるローカルユーザーが `.git` の中を書き換える攻撃。
 - 悪意のある `git` の実行ファイルや、その設定 (hook、`core.fsmonitor` など) の影響。
 - ネットワーク経由の攻撃 (wtsh はネットワークを使わない)。

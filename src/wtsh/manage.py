@@ -5,7 +5,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from .cleanup import Prompt, remove_worktree_and_branch
+from .cleanup import Prompt, remove_worktree_and_branch, run_teardown
 from .errors import WtshError
 from .git import (
     Repo,
@@ -126,6 +126,8 @@ def _remove(
                 )
             if dirty and not (prompt and prompt(f"wtsh: {path} has uncommitted work. Delete it?")):
                 raise WtshError("it has uncommitted work; use -f to delete it")
+        if present and (known := store.load(name)) is not None:
+            run_teardown(repo, known, path)
         with store.mutex():
             record = store.load(name)
             if _locate(repo, store, name) != path or (record is None and not present):

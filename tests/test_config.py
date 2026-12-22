@@ -12,6 +12,11 @@ def test_load_config(tmp_path):
     assert load_config(tmp_path) == Config(copy=(".env",), setup=("true",))
 
 
+def test_load_config_reads_the_hooks(tmp_path):
+    (tmp_path / ".wtsh.toml").write_text('before = ["a", "b"]\nafter = ["c"]\nteardown = ["d"]\n')
+    assert load_config(tmp_path) == Config(before=("a", "b"), after=("c",), teardown=("d",))
+
+
 @pytest.mark.parametrize(
     "text",
     [

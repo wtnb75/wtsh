@@ -1,10 +1,14 @@
 """Decide what happens to a worktree once its command has exited."""
 
 import logging
+import os
 import sys
 import termios
 from collections.abc import Callable
+from pathlib import Path
 
+from .config import child_env, load_config, run_hooks
+from .errors import WtshError
 from .git import (
     Repo,
     current_branch,
@@ -76,10 +80,33 @@ def _finish(repo: Repo, store: Store, name: str, prompt: Prompt | None) -> None:
     if force and not (prompt and prompt(f"wtsh: {path} has uncommitted work. Delete it?")):
         _keep(record, path, "it has uncommitted work")
         return
+    run_teardown(repo, record, path)
     with store.mutex():
         if store.load(name) is None or store.find_worktree(name) != path:
             return
         remove_worktree_and_branch(repo, store, record, path, force)
+
+
+def run_teardown(repo: Repo, record: Record, path: Path) -> None:
+    """Run the `teardown` commands, just before the worktree of `record` is removed.
+
+    Call it without the repository mutex: a command that calls wtsh itself would wait for it.
+    The `.wtsh.toml` read is the one of the worktree that wtsh runs in.
+    """
+    try:
+        config = load_config(repo.toplevel)
+    except WtshError as e:
+        log.warning("teardown skipped: %s", e)
+        return
+    if config.teardown:
+        env = child_env(
+            os.environ,
+            name=record.name,
+            path=path,
+            root=repo.toplevel,
+            branch=current_branch(path),
+        )
+        run_hooks("teardown", path, config.teardown, env)
 
 
 def remove_worktree_and_branch(

@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from .cleanup import cleanup, terminal_prompt
-from .config import child_env
+from .config import Config, child_env, load_config, run_hooks
 from .errors import WtshError
 from .git import Repo, current_branch, discover
 from .logs import setup_logging
@@ -90,6 +90,11 @@ def _list(repo: Repo, store: Store, fmt: str = "table") -> None:
 
 def _run(repo: Repo, store: Store, opts: RunOptions, command: Sequence[str]) -> int:
     cwd = Path.cwd().resolve()
+    # `-w` runs the command in a worktree that wtsh does not look after: no hooks there, and
+    # `.wtsh.toml` stays unread, as before.
+    hooks = opts.worktree is None
+    # A mistake in it is reported before anything is created.
+    config = load_config(repo.toplevel) if hooks else Config()
     ws = prepare(repo, store, opts)
     interrupted = False
     try:
@@ -100,8 +105,16 @@ def _run(repo: Repo, store: Store, opts: RunOptions, command: Sequence[str]) -> 
             root=repo.toplevel,
             branch=current_branch(ws.path),
         )
+        if hooks:
+            run_hooks("before", ws.path, config.before, env)
         result = run_child(command, start_dir(repo.toplevel, cwd, ws.path), env, ws.lock)
         interrupted = result.interrupted
+        if hooks:
+            # Even a command that failed or was stopped leaves something to clean up.
+            run_hooks("after", ws.path, config.after, {**env, "WTSH_EXIT_CODE": str(result.code)})
+    except KeyboardInterrupt:
+        interrupted = True  # no question can be asked now: keep what is not clean
+        raise
     finally:
         try:
             cleanup(repo, store, ws, None if interrupted else terminal_prompt())
