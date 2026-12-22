@@ -14,7 +14,7 @@ def test_cleanup_goes_on_when_stderr_cannot_be_written(repo):
     os.close(read_end)
     command = f"kill -{signal.SIGHUP.value} $PPID; sleep 1"
     try:
-        subprocess.run(
+        proc = subprocess.run(
             [*WTSH, "run", "-n", "a", "--", "sh", "-c", command],
             cwd=repo,
             stdin=subprocess.DEVNULL,
@@ -24,6 +24,7 @@ def test_cleanup_goes_on_when_stderr_cannot_be_written(repo):
         )
     finally:
         os.close(write_end)
+    assert proc.returncode == 128 + signal.SIGHUP.value
     assert not (repo / ".wtsh" / "a").exists()
     assert not branch_exists(repo, "wtsh/a")
     assert Store(discover(repo)).load("a") is None

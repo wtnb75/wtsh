@@ -152,5 +152,24 @@ def main(argv: list[str] | None = None) -> int:
         return 130
 
 
+def _silence_stderr() -> None:
+    """Make the interpreter's final stderr flush harmless.
+
+    When the terminal is gone, a failed flush at shutdown would replace the
+    exit code with 120.
+    """
+    try:
+        sys.stderr.flush()
+    except (OSError, ValueError):
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        try:
+            os.dup2(devnull, 2)
+        finally:
+            os.close(devnull)
+        sys.stderr = open(os.devnull, "w")  # noqa: SIM115
+
+
 def entry() -> None:
-    sys.exit(main())
+    code = main()
+    _silence_stderr()
+    sys.exit(code)
