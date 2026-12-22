@@ -1,25 +1,8 @@
-import os
-import pty
-import select
 import subprocess
 import sys
-import time
 
 import pytest
-from conftest import git
-
-WTSH = [sys.executable, "-m", "wtsh"]
-
-
-def wtsh(cwd, *args, timeout=None):
-    return subprocess.run(
-        [*WTSH, *args],
-        cwd=cwd,
-        capture_output=True,
-        text=True,
-        stdin=subprocess.DEVNULL,
-        timeout=timeout,
-    )
+from conftest import git, run_on_pty, wtsh
 
 
 def test_run_passes_exit_code_and_env(repo):
@@ -64,38 +47,10 @@ def test_outside_repo_returns_125(tmp_path):
     assert "not inside" in result.stderr
 
 
-def run_on_pty(cwd, args, answer, before_answer=None):
-    """Run wtsh on a terminal, answer its prompt, and return everything it printed."""
-    pid, fd = pty.fork()
-    if pid == 0:
-        os.chdir(cwd)
-        os.execv(sys.executable, [*WTSH, *args])
-    output, answered = b"", False
-    deadline = time.monotonic() + 20
-    while time.monotonic() < deadline:
-        if not select.select([fd], [], [], 0.1)[0]:
-            continue
-        try:
-            chunk = os.read(fd, 1024)
-        except OSError:
-            break
-        if not chunk:
-            break
-        output += chunk
-        if not answered and b"[y/N]" in output:
-            if before_answer:
-                before_answer()
-            os.write(fd, answer)
-            answered = True
-    else:
-        os.kill(pid, 9)
-    os.waitpid(pid, 0)
-    os.close(fd)
-    return output
-
-
 def test_prompt_on_pty(repo):
-    output = run_on_pty(repo, ["run", "-n", "a", "--", "sh", "-c", "stty raw; touch f"], b"y\n")
+    output, _ = run_on_pty(
+        repo, ["run", "-n", "a", "--", "sh", "-c", "stty raw; touch f"], {b"[y/N]": b"y\n"}
+    )
     assert b"[y/N]" in output
     assert not (repo / ".wtsh" / "a").exists()
 
@@ -105,7 +60,9 @@ def test_prompt_after_child_killed_holding_tty(repo):
         "import os, signal; signal.signal(signal.SIGTTOU, signal.SIG_IGN); os.setpgid(0, 0); "
         "os.tcsetpgrp(0, os.getpgrp()); open('f', 'w').close(); os.kill(os.getpid(), 9)"
     )
-    output = run_on_pty(repo, ["run", "-n", "a", "--", sys.executable, "-c", script], b"n\n")
+    output, _ = run_on_pty(
+        repo, ["run", "-n", "a", "--", sys.executable, "-c", script], {b"[y/N]": b"n\n"}
+    )
     assert b"[y/N]" in output
     assert (repo / ".wtsh" / "a" / "f").exists()
 

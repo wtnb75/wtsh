@@ -1,15 +1,12 @@
 """Setup commands run in their own process group, which is stopped as a whole."""
 
 import os
-import pty
-import select
 import signal
 import subprocess
-import sys
 import time
 
 import pytest
-from test_cli_run import WTSH, wtsh
+from conftest import run_on_pty, wtsh
 
 from wtsh.config import _stop_group
 from wtsh.git import branch_exists, discover, list_worktrees
@@ -77,52 +74,11 @@ def test_stop_group_tolerates_eperm_from_killpg(monkeypatch):
 
 
 def run_with_script(repo, tmp_path, setup, steps, timeout=60):
-    """Run wtsh on a terminal and send input once it is ready for it.
-
-    `steps` maps a trigger to the bytes to send. A `str` trigger is the name of a marker file in
-    `tmp_path` that the setup command creates: it proves the setup is really running, whatever
-    the speed of the machine. A `bytes` trigger is a text wtsh itself prints (its own prompt,
-    which comes after the setup is over, so no setup command can mark it).
-    If the deadline passes, wtsh is killed and the test fails with the output seen so far.
-    """
+    """Run wtsh with a setup command on a terminal; a `str` trigger is a marker file."""
     (repo / ".wtsh.toml").write_text(f'setup = ["""{setup}"""]\n')
+    steps = {(tmp_path / t).exists if isinstance(t, str) else t: v for t, v in steps.items()}
     env = {**os.environ, "WTSH_LOG_LEVEL": "WARNING"}
-    pid, fd = pty.fork()
-    if pid == 0:
-        os.chdir(repo)
-        os.execve(sys.executable, [*WTSH, "run", "-n", "a", "--", "true"], env)
-    output, pending = b"", dict(steps)
-    timed_out = False
-    deadline = time.monotonic() + timeout
-    while True:
-        for trigger in list(pending):
-            if isinstance(trigger, str):
-                ready = (tmp_path / trigger).exists()
-            else:
-                ready = trigger in output
-            if ready:
-                os.write(fd, pending.pop(trigger))
-        if time.monotonic() >= deadline:
-            timed_out = True
-            os.kill(pid, signal.SIGKILL)
-            break
-        if not select.select([fd], [], [], 0.1)[0]:
-            continue
-        try:
-            chunk = os.read(fd, 1024)
-        except OSError:
-            break
-        if not chunk:
-            break
-        output += chunk
-    _, status = os.waitpid(pid, 0)
-    os.close(fd)
-    if timed_out:
-        pytest.fail(
-            f"wtsh timed out and was killed; still waiting for {list(pending)!r}; "
-            f"output so far: {output!r}"
-        )
-    return output, os.waitstatus_to_exitcode(status)
+    return run_on_pty(repo, ["run", "-n", "a", "--", "true"], steps, timeout=timeout, env=env)
 
 
 def test_setup_reads_the_terminal_and_gives_it_back(repo, tmp_path):

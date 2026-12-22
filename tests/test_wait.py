@@ -3,22 +3,14 @@
 import os
 import signal
 import subprocess
-import time
 
 import pytest
-from test_cli_run import WTSH, run_on_pty, wtsh
+from conftest import WTSH, run_on_pty, wait_for, wtsh
 
 from wtsh.git import discover
 from wtsh.state import Store
 
 WAITING = "INFO wtsh.workspace: waiting for a to be set up"
-
-
-def wait_for(condition):
-    deadline = time.monotonic() + 20
-    while not condition():
-        assert time.monotonic() < deadline, "timed out"
-        time.sleep(0.02)
 
 
 def until_exists(path) -> str:
@@ -143,7 +135,9 @@ def test_run_during_the_cleanup_prompt_is_busy(repo):
     def second_run():
         results.append(wtsh(repo, "run", "-n", "a", "--", "true", timeout=10))
 
-    run_on_pty(repo, ["run", "-n", "a", "--", "touch", "f"], b"y\n", before_answer=second_run)
+    run_on_pty(
+        repo, ["run", "-n", "a", "--", "touch", "f"], {b"[y/N]": b"y\n"}, before_send=second_run
+    )
     [result] = results
     assert result.returncode == 125
     assert "busy" in result.stderr
