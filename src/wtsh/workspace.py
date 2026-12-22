@@ -115,6 +115,9 @@ def _open_after_setup(
             # Take the setup lock before anything is created, so that nothing blocks later.
             if setup.try_exclusive():
                 try:
+                    # A mark left by a killed run: its worktree may be half set up.
+                    if setup.is_unfinished() and store.load(chosen):
+                        raise _unfinished(chosen)
                     opened = _open(repo, store, chosen, opts)
                 except BaseException:
                     setup.close()
@@ -134,7 +137,7 @@ def _open_after_setup(
                 setup.wait_shared()
                 # Still unfinished: that run was killed, or could not roll back.
                 if setup.is_unfinished() and store.load(chosen):
-                    raise WtshError(f"setup of {chosen} did not finish; check its worktree")
+                    raise _unfinished(chosen)
             else:
                 setup.wait_exclusive()
         finally:
@@ -151,6 +154,10 @@ def _existing(repo: Repo, store: Store, worktree: str) -> Workspace:
             return Workspace(None, path, cleanup=False, lock=None)
         lock = _shared(store.lock(name), name)
     return Workspace(name, path, cleanup=False, lock=lock)
+
+
+def _unfinished(name: str) -> WtshError:
+    return WtshError(f"setup of {name} did not finish; run: wtsh remove {name}")
 
 
 def _busy(name: str) -> WtshError:

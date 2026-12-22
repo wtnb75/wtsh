@@ -67,7 +67,7 @@ def _state(
         path = None
     if store.is_running(record.name):
         return "running", path
-    if broken:
+    if broken or store.is_unfinished(record.name):
         return "broken", path
     branch = current_record_branch(repo, store, record)
     if path is None:

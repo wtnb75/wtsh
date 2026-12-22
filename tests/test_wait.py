@@ -176,3 +176,23 @@ def test_a_waking_waiter_does_not_block_the_repository(repo, start):
     out, _ = run.communicate(timeout=20)
     assert (run.returncode, out) == (0, "ran\n")
     assert WAITING not in err.read_text()
+
+
+def test_later_run_refuses_a_setup_that_was_killed(repo, tmp_path, start):
+    slow_setup(repo, tmp_path)
+    first, _ = start("first", "true")
+    wait_for((tmp_path / "started").exists)
+    os.killpg(first.pid, signal.SIGKILL)
+    os.killpg(int((tmp_path / "setup.pid").read_text()), signal.SIGKILL)
+    first.wait(timeout=20)
+    result = wtsh(repo, "run", "-n", "a", "--", "sh", "-c", "echo ran", timeout=20)
+    assert (result.returncode, result.stdout) == (125, "")
+    assert "setup of a did not finish" in result.stderr
+    assert "wtsh remove a" in result.stderr
+    listed = wtsh(repo, "list")
+    rows = [line.split() for line in listed.stdout.splitlines()]
+    assert any(row[:1] == ["a"] and "broken" in row for row in rows)
+    assert wtsh(repo, "remove", "a").returncode == 0
+    (repo / ".wtsh.toml").write_text('setup = ["true"]\n')
+    again = wtsh(repo, "run", "-n", "a", "--", "sh", "-c", "echo ran", timeout=20)
+    assert (again.returncode, again.stdout) == (0, "ran\n")
