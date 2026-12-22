@@ -26,11 +26,11 @@ deleted without asking.
 If wtsh is killed while it creates a worktree, `wtsh list` shows it as `broken`. It is not
 resumed: clean it up with `wtsh remove <name>` (add `-D` to delete its branch too).
 
-## Logging
+## More
 
-wtsh writes its own messages to stderr, one per line, such as `INFO wtsh.cleanup: removed /path`.
-Add `-v` (debug) or `-q` (warnings only; `-qq`: errors only) after the subcommand, for example
-`wtsh run -v -- bash`. `WTSH_LOG_LEVEL` (`debug`, `info`, `warning` or `error`) sets the level too,
-and the options win. An invalid value is reported and `info` is used. The variable is passed on
-to the command, so a nested `wtsh` logs the same way. The output of the command, the table of
-`wtsh list` and the `[y/N]` questions are not affected.
+The details are in the [wiki](https://github.com/wtnb75/wtsh/wiki): the commands and their
+options, the `.wtsh.toml` settings (`copy`, `setup`, `before`, `after`, `teardown`), the
+environment variables, logging (`-v`, `-q`, `WTSH_LOG_LEVEL`) and how the cleanup decides.
+
+The commands in `.wtsh.toml` run as they are, with your permissions. Do not use it in a
+repository that you do not trust.
