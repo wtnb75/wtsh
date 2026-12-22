@@ -15,7 +15,7 @@ from .errors import WtshError
 from .git import git, without_git_local_vars
 from .logs import ENV_VAR as LOG_LEVEL_VAR
 from .runner import restore_terminal, save_terminal
-from .signals import uninterrupted
+from .signals import interruptible, uninterrupted
 
 log = logging.getLogger(__name__)
 
@@ -29,6 +29,12 @@ _GRACE_SECONDS = 3.0
 class Config:
     copy: tuple[str, ...] = ()
     setup: tuple[str, ...] = ()
+    before: tuple[str, ...] = ()
+    after: tuple[str, ...] = ()
+    teardown: tuple[str, ...] = ()
+
+
+_KEYS = {"copy", "setup", "before", "after", "teardown"}
 
 
 def load_config(root: Path) -> Config:
@@ -39,7 +45,7 @@ def load_config(root: Path) -> Config:
         return Config()
     except (OSError, ValueError) as e:
         raise WtshError(f"{CONFIG_FILE}: {e}") from e
-    unknown = sorted(data.keys() - {"copy", "setup"})
+    unknown = sorted(data.keys() - _KEYS)
     if unknown:
         raise WtshError(f"{CONFIG_FILE}: unknown key: {', '.join(unknown)}")
     for key, value in data.items():
@@ -55,7 +61,7 @@ def load_config(root: Path) -> Config:
                     f"{CONFIG_FILE}: copy glob must not contain ** "
                     f"except as a whole path element: {pattern!r}"
                 )
-    return Config(copy=tuple(data.get("copy", ())), setup=tuple(data.get("setup", ())))
+    return Config(**{key: tuple(value) for key, value in data.items()})
 
 
 def _ignored(src: Path, exclude: str) -> set[str]:
@@ -175,6 +181,24 @@ def run_setup(dst: Path, commands: Sequence[str], env: Mapping[str, str]) -> Non
         code = _run_in_group(command, dst, env)
         if code != 0:
             raise WtshError(f"setup command failed with status {code}: {command}")
+
+
+def run_hooks(kind: str, dst: Path, commands: Sequence[str], env: Mapping[str, str]) -> None:
+    """Run the `before`, `after` or `teardown` commands in order in `dst`.
+
+    Unlike setup, a failure is only a warning: the first failing command ends the list.
+    """
+    with interruptible():
+        for command in commands:
+            log.info("running %s command: %s", kind, command)
+            try:
+                code = _run_in_group(command, dst, env)
+            except OSError as e:  # for example the command removed its own worktree
+                log.warning("cannot run %s command: %s: %s", kind, command, e)
+                return
+            if code != 0:
+                log.warning("%s command failed with status %d: %s", kind, code, command)
+                return
 
 
 def child_env(
