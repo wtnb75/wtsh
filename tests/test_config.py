@@ -1,9 +1,11 @@
 import os
+import stat
 import subprocess
+import sys
 
 import pytest
 
-from wtsh.config import Config, child_env, copy_files, load_config, run_setup
+from wtsh.config import Config, _clone_file, child_env, copy_files, load_config, run_setup
 from wtsh.errors import WtshError
 
 
@@ -127,6 +129,143 @@ def test_copy_refuses_escaping_parent(dirs, tmp_path):
     with pytest.raises(WtshError):
         copy_files(src, dst, Config(copy=("conf/x",)))
     assert not (outside / "x").exists()
+
+
+def test_copy_uses_clone_when_it_succeeds(dirs, monkeypatch):
+    src, dst = dirs
+    (src / "a.txt").write_text("cloned")
+    calls = []
+
+    def fake_clone(source, target):
+        calls.append((source, target))
+        target.write_bytes(source.read_bytes())
+        return True
+
+    def unexpected_copy2(*args, **kwargs):
+        raise AssertionError("copy2 must not run when clonefile succeeds")
+
+    monkeypatch.setattr("wtsh.config._clone_file", fake_clone)
+    monkeypatch.setattr("wtsh.config.shutil.copy2", unexpected_copy2)
+    copy_files(src, dst, Config(copy=("a.txt",)))
+    assert calls == [(src / "a.txt", dst / "a.txt")]
+    assert (dst / "a.txt").read_text() == "cloned"
+
+
+def test_copy_falls_back_to_copy2_when_clone_fails(dirs, monkeypatch):
+    src, dst = dirs
+    path = src / "a.txt"
+    path.write_text("fallback")
+    os.chmod(path, 0o640)
+    os.utime(path, (1_600_000_000, 1_600_000_000.25))
+    calls = []
+
+    def failing_clone(source, target):
+        calls.append((source, target))
+        return False
+
+    monkeypatch.setattr("wtsh.config._clone_file", failing_clone)
+    copy_files(src, dst, Config(copy=("a.txt",)))
+    assert calls == [(src / "a.txt", dst / "a.txt")]
+    copied = dst / "a.txt"
+    assert copied.read_text() == "fallback"
+    assert stat.S_IMODE(copied.stat().st_mode) == 0o640
+    assert copied.stat().st_mtime_ns == path.stat().st_mtime_ns
+
+
+def test_copy_copies_symlinks_without_cloning(dirs, monkeypatch):
+    src, dst = dirs
+    (src / "target").write_text("x")
+    (src / "link").symlink_to("target")
+    calls = []
+
+    def fake_clone(source, target):
+        calls.append(source)
+        return True
+
+    monkeypatch.setattr("wtsh.config._clone_file", fake_clone)
+    copy_files(src, dst, Config(copy=("link",)))
+    assert calls == []
+    assert os.readlink(dst / "link") == "target"
+
+
+class _FakeCloneFile:
+    def __init__(self, result):
+        self.result = result
+        self.calls = []
+
+    def __call__(self, source, target, flags):
+        self.calls.append((source, target, flags))
+        return self.result
+
+
+class _FakeLibc:
+    def __init__(self, result):
+        self.clonefile = _FakeCloneFile(result)
+
+
+def test_clone_file_calls_libc_on_macos(tmp_path, monkeypatch):
+    src, dst = tmp_path / "src", tmp_path / "dst"
+    src.write_bytes(b"x")
+    libc = _FakeLibc(0)
+    monkeypatch.setattr("wtsh.config._clonefile_fn", None)
+    monkeypatch.setattr("wtsh.config.sys.platform", "darwin")
+    monkeypatch.setattr("wtsh.config.ctypes.CDLL", lambda name: libc)
+    assert _clone_file(src, dst) is True
+    assert libc.clonefile.calls == [(os.fsencode(src), os.fsencode(dst), 0)]
+
+
+def test_clone_file_caches_the_libc_function(tmp_path, monkeypatch):
+    src, dst = tmp_path / "src", tmp_path / "dst"
+    src.write_bytes(b"x")
+    libc = _FakeLibc(0)
+    loads = []
+
+    def load(name):
+        loads.append(name)
+        return libc
+
+    monkeypatch.setattr("wtsh.config._clonefile_fn", None)
+    monkeypatch.setattr("wtsh.config.sys.platform", "darwin")
+    monkeypatch.setattr("wtsh.config.ctypes.CDLL", load)
+    assert _clone_file(src, dst) is True
+    assert _clone_file(src, dst) is True
+    assert loads == [None]
+
+
+def test_clone_file_reports_failure(tmp_path, monkeypatch):
+    src, dst = tmp_path / "src", tmp_path / "dst"
+    src.write_bytes(b"x")
+    libc = _FakeLibc(-1)
+    monkeypatch.setattr("wtsh.config._clonefile_fn", None)
+    monkeypatch.setattr("wtsh.config.sys.platform", "darwin")
+    monkeypatch.setattr("wtsh.config.ctypes.CDLL", lambda name: libc)
+    assert _clone_file(src, dst) is False
+    assert len(libc.clonefile.calls) == 1
+
+
+def test_clone_file_is_off_on_other_platforms(tmp_path, monkeypatch):
+    src, dst = tmp_path / "src", tmp_path / "dst"
+    src.write_bytes(b"x")
+
+    def fail(name):
+        raise AssertionError("libc must not be loaded on other platforms")
+
+    monkeypatch.setattr("wtsh.config.sys.platform", "linux")
+    monkeypatch.setattr("wtsh.config.ctypes.CDLL", fail)
+    assert _clone_file(src, dst) is False
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="clonefile is macOS only")
+def test_clone_file_clones_a_real_file(tmp_path):
+    src, dst = tmp_path / "src", tmp_path / "dst"
+    src.write_text("real clone")
+    os.chmod(src, 0o640)
+    os.utime(src, (1_600_000_000, 1_600_000_000.25))
+    assert _clone_file(src, dst) is True
+    assert dst.read_text() == "real clone"
+    assert dst.stat().st_ino != src.stat().st_ino
+    assert stat.S_IMODE(dst.stat().st_mode) == 0o640
+    assert dst.stat().st_mtime_ns == src.stat().st_mtime_ns
 
 
 def test_worktreeinclude_copies_only_ignored(repo, tmp_path):
