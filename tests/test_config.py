@@ -17,9 +17,42 @@ def test_load_config_reads_the_hooks(tmp_path):
     assert load_config(tmp_path) == Config(before=("a", "b"), after=("c",), teardown=("d",))
 
 
+_PER_OS = """
+copy = ["a"]
+exclude = ["x"]
+[os.linux]
+copy = ["b"]
+[os.darwin]
+exclude = ["node_modules"]
+setup = ["pnpm install"]
+"""
+
+
+@pytest.mark.parametrize(
+    ("platform", "expected"),
+    [
+        ("linux", Config(copy=("a", "b"), exclude=("x",))),
+        ("darwin", Config(copy=("a",), exclude=("x", "node_modules"), setup=("pnpm install",))),
+        ("freebsd14", Config(copy=("a",), exclude=("x",))),
+    ],
+)
+def test_load_config_merges_the_os_section(tmp_path, monkeypatch, platform, expected):
+    monkeypatch.setattr("wtsh.config.sys.platform", platform)
+    (tmp_path / ".wtsh.toml").write_text(_PER_OS)
+    assert load_config(tmp_path) == expected
+
+
 @pytest.mark.parametrize(
     "text",
     [
+        "exclude = 'a'",
+        "os = 1",
+        "[os]\nlinux = 1",
+        "[os.windows]",
+        "[os.linux]\ncpy = []",
+        "[os.linux]\nsetup = 'a'",
+        "[os.darwin]\ncopy = ['../x']",
+        "[os.linux.os.linux]",
         "copy = ",
         "copy = 'a'",
         "setup = [1]",
