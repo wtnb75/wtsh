@@ -26,6 +26,41 @@ deleted without asking.
 If wtsh is killed while it creates a worktree, `wtsh list` shows it as `broken`. It is not
 resumed: clean it up with `wtsh remove <name>` (add `-D` to delete its branch too).
 
+## Shell
+
+Run `wtsh run` without a command (or with only `--`) to open a non-login shell (`$SHELL`, or
+`/bin/sh` if it is unset) in the worktree. wtsh prints the worktree name and path on stderr
+when the shell starts, and exits with the shell's exit code.
+
+To show the worktree in your prompt, read `WTSH_NAME` from your shell's rc file. With `-w`,
+`WTSH_NAME` is unset for worktrees wtsh does not manage, so fall back to the last directory
+name of `WTSH_PATH`:
+
+```sh
+# ~/.zshrc
+if [[ -n $WTSH_PATH ]]; then
+  PROMPT="[${WTSH_NAME:-${WTSH_PATH:t}}] $PROMPT"
+fi
+
+# ~/.bashrc
+if [[ -n $WTSH_PATH ]]; then
+  PS1="[${WTSH_NAME:-${WTSH_PATH##*/}}] $PS1"
+fi
+```
+
+With starship:
+
+```toml
+# ~/.config/starship.toml
+[custom.wtsh]
+command = 'printf "%s" "${WTSH_NAME:-${WTSH_PATH##*/}}"'
+when = 'test -n "$WTSH_PATH"'
+shell = ["sh"]
+```
+
+wtsh does not inject rc files: every shell does that differently, and it would easily break
+the order in which your own configuration is loaded.
+
 ## More
 
 The details are in the [wiki](https://github.com/wtnb75/wtsh/wiki): the commands and their
