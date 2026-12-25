@@ -35,7 +35,7 @@ def _parser() -> _Parser:
     run = commands.add_parser(
         "run",
         help="run a command in a worktree",
-        usage="wtsh run [-v|-q] [-n NAME] [--from REF] [-b BRANCH] [-w PATH] -- CMD [ARG ...]",
+        usage="wtsh run [-v|-q] [-n NAME] [--from REF] [-b BRANCH] [-w PATH] [-- CMD [ARG ...]]",
     )
     run.add_argument("-n", dest="name", help="create or resume the worktree NAME")
     run.add_argument("--from", dest="from_ref", metavar="REF", help="start point of a new branch")
@@ -88,7 +88,9 @@ def _list(repo: Repo, store: Store, fmt: str = "table") -> None:
         print("  ".join([*(c.ljust(w) for c, w in zip(row, widths, strict=False)), row[3]]))
 
 
-def _run(repo: Repo, store: Store, opts: RunOptions, command: Sequence[str]) -> int:
+def _run(
+    repo: Repo, store: Store, opts: RunOptions, command: Sequence[str], *, shell: bool = False
+) -> int:
     cwd = Path.cwd().resolve()
     # `-w` runs the command in a worktree that wtsh does not look after: no hooks there, and
     # `.wtsh.toml` stays unread, as before.
@@ -98,6 +100,9 @@ def _run(repo: Repo, store: Store, opts: RunOptions, command: Sequence[str]) -> 
     ws = prepare(repo, store, opts)
     interrupted = False
     try:
+        if shell:
+            label = f"{ws.name} {ws.path}" if ws.name is not None else str(ws.path)
+            print(f"wtsh: {label}", file=sys.stderr)
         env = child_env(
             os.environ,
             name=ws.name,
@@ -135,8 +140,9 @@ def main(argv: list[str] | None = None) -> int:
         args = _parser().parse_args(argv)
         setup_logging(args.verbose - args.quiet, os.environ)
         configured = True
-        if args.command == "run" and not command:
-            raise WtshError("usage: wtsh run [options] -- CMD [ARG ...]")
+        shell = args.command == "run" and not command
+        if shell:
+            command = [os.environ.get("SHELL") or "/bin/sh"]
         repo = discover(Path.cwd())
         store = Store(repo)
         if args.command == "list":
@@ -153,7 +159,7 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 0 if ok else ERROR_EXIT
         opts = RunOptions(args.name, args.from_ref, args.branch, args.worktree)
-        return _run(repo, store, opts, command)
+        return _run(repo, store, opts, command, shell=shell)
     except (WtshError, OSError) as e:
         if not configured:
             setup_logging(0, os.environ)
