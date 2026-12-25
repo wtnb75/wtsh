@@ -29,8 +29,19 @@ resumed: clean it up with `wtsh remove <name>` (add `-D` to delete its branch to
 ## More
 
 The details are in the [wiki](https://github.com/wtnb75/wtsh/wiki): the commands and their
-options, the `.wtsh.toml` settings (`copy`, `setup`, `before`, `after`, `teardown`), the
-environment variables, logging (`-v`, `-q`, `WTSH_LOG_LEVEL`) and how the cleanup decides.
+options, the `.wtsh.toml` settings (`copy`, `exclude`, `setup`, `before`, `after`,
+`teardown`), the environment variables, logging (`-v`, `-q`, `WTSH_LOG_LEVEL`) and how the
+cleanup decides.
+
+`exclude` takes gitignore patterns for files not to copy, from `.worktreeinclude` or `copy`.
+With `exclude` set, empty directories are not copied. `[os.linux]` and `[os.darwin]` take the
+same settings and add them to the top-level ones on that OS:
+
+```toml
+[os.darwin]
+exclude = ["node_modules"]
+setup = ["pnpm install"]
+```
 
 The commands in `.wtsh.toml` run as they are, with your permissions. Do not use it in a
 repository that you do not trust.

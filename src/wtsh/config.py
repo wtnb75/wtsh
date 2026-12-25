@@ -88,23 +88,34 @@ def load_config(root: Path) -> Config:
     return Config(**{key: tuple(value) for key, value in merged.items()})
 
 
-def _ignored(src: Path, exclude: str) -> set[str]:
-    out = git(src, "ls-files", "-z", "-o", "-i", exclude).stdout
+def _ignored(src: Path, *args: str) -> set[str]:
+    out = git(src, "ls-files", "-z", "-i", *args).stdout
     return {path for path in out.split("\0") if path}
 
 
 def _included_files(src: Path) -> list[Path]:
     if not (src / INCLUDE_FILE).is_file():
         return []
-    matched = _ignored(src, f"--exclude-from={INCLUDE_FILE}")
-    paths = sorted(matched & _ignored(src, "--exclude-standard"))
+    matched = _ignored(src, "-o", f"--exclude-from={INCLUDE_FILE}")
+    paths = sorted(matched & _ignored(src, "-o", "--exclude-standard"))
     # A trailing slash marks a nested repository, which git does not look into.
     return [src / p for p in paths if not p.endswith("/")]
 
 
-def _copy(src: Path, dst: Path, path: Path) -> None:
+def _excluded_paths(src: Path, patterns: tuple[str, ...]) -> set[str] | None:
+    """Return the files matching `patterns`, tracked or not, or None if there are no patterns."""
+    if not patterns:
+        return None
+    paths = _ignored(src, "-c", "-o", *(f"--exclude={p}" for p in patterns))
+    # A nested repository is listed as `dir/`.
+    return {p.rstrip("/") for p in paths}
+
+
+def _copy(src: Path, dst: Path, path: Path, excluded: set[str] | None) -> None:
     relative = path.relative_to(src)
     if _NEVER_COPIED.intersection(relative.parts):
+        return
+    if excluded is not None and relative.as_posix() in excluded:
         return
     target = dst / relative
     for root, child in ((src, path), (dst, target)):
@@ -113,9 +124,12 @@ def _copy(src: Path, dst: Path, path: Path) -> None:
     if path.is_dir() and not path.is_symlink():
         if target.is_symlink() or (target.exists() and not target.is_dir()):
             return
-        target.mkdir(parents=True, exist_ok=True)
+        # With exclusions, a directory appears only as the parent of a copied file,
+        # so that an excluded one is not left behind empty.
+        if excluded is None:
+            target.mkdir(parents=True, exist_ok=True)
         for child in sorted(path.iterdir()):
-            _copy(src, dst, child)
+            _copy(src, dst, child, excluded)
     elif not (target.exists() or target.is_symlink()):
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(path, target, follow_symlinks=False)
@@ -125,8 +139,9 @@ def _copy(src: Path, dst: Path, path: Path) -> None:
 def copy_files(src: Path, dst: Path, config: Config) -> None:
     paths = [match for pattern in config.copy for match in sorted(src.glob(pattern))]
     try:
+        excluded = _excluded_paths(src, config.exclude)
         for path in paths + _included_files(src):
-            _copy(src, dst, path)
+            _copy(src, dst, path, excluded)
     except OSError as e:
         raise WtshError(f"copy failed: {e}") from e
 
