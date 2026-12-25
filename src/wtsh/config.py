@@ -1,5 +1,6 @@
 """Preparation of a new worktree: `.wtsh.toml`, file copies and setup commands."""
 
+import ctypes
 import logging
 import os
 import shutil
@@ -143,6 +144,26 @@ class _Exclusions:
         return False
 
 
+_clonefile_fn = None
+
+
+def _clone_file(src: Path, dst: Path) -> bool:
+    """Clone a file with macOS `clonefile(2)`.
+
+    Return False when the platform or the filesystem cannot clone, so the
+    caller falls back to `shutil.copy2`. symlinks are never passed here.
+    """
+    global _clonefile_fn
+    if sys.platform != "darwin":
+        return False
+    if _clonefile_fn is None:
+        clonefile = ctypes.CDLL(None).clonefile
+        clonefile.argtypes = (ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int)
+        clonefile.restype = ctypes.c_int
+        _clonefile_fn = clonefile
+    return _clonefile_fn(os.fsencode(src), os.fsencode(dst), 0) == 0
+
+
 def _copy(src: Path, dst: Path, path: Path, excluded: _Exclusions | None) -> None:
     relative = path.relative_to(src)
     if _NEVER_COPIED.intersection(relative.parts):
@@ -164,7 +185,8 @@ def _copy(src: Path, dst: Path, path: Path, excluded: _Exclusions | None) -> Non
             _copy(src, dst, child, excluded)
     elif not (target.exists() or target.is_symlink()):
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(path, target, follow_symlinks=False)
+        if path.is_symlink() or not _clone_file(path, target):
+            shutil.copy2(path, target, follow_symlinks=False)
         log.debug("copied %s", relative)
 
 
