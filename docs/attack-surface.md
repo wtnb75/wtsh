@@ -12,6 +12,7 @@
   - `-- CMD ARG ...` はそのまま子プロセスとして実行する (シェルを通さない)。
 - リポジトリの設定ファイル
   - `.wtsh.toml` の `copy` (glob の配列)、`setup`、`before`、`after`、`teardown` (どれもシェルのコマンドの配列)。読む場所は、実行した場所の worktree のトップ (`repo.toplevel`)。
+  - `.wtsh.toml` の `exclude` (gitignore 形式のパターンの配列。`git ls-files` に `--exclude=` として渡し、一致したファイルはコピーしない) と、`[os.linux]`、`[os.darwin]` の節 (同じキーを持ち、その OS でトップレベルに足す)。
   - `.worktreeinclude`: `copy` に加えてコピーするファイルのパターン (git の ignore の書式)。
   - `setup`、`before`、`after`、`teardown` は `sh -c` で実行する。つまり、`.wtsh.toml` を書ける人は、wtsh を動かす人の権限で任意のコマンドを実行できる。`before` と `after` は毎回の `run` で、`teardown` は `run` の後片付けと `wtsh remove` で worktree を削除する直前に実行する。`wtsh remove` の `teardown` は、`remove` を実行した場所の `.wtsh.toml` を読む。
 - 環境変数

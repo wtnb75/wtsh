@@ -5,6 +5,7 @@ import os
 import shutil
 import signal
 import subprocess
+import sys
 import time
 import tomllib
 from collections.abc import Mapping, Sequence
@@ -32,12 +33,35 @@ class Config:
     before: tuple[str, ...] = ()
     after: tuple[str, ...] = ()
     teardown: tuple[str, ...] = ()
+    exclude: tuple[str, ...] = ()
 
 
-_KEYS = {"copy", "setup", "before", "after", "teardown"}
+_KEYS = {"copy", "exclude", "setup", "before", "after", "teardown"}
+_OS_NAMES = ("linux", "darwin")
+
+
+def _check_table(data: dict[str, object], where: str) -> dict[str, list[str]]:
+    unknown = sorted(data.keys() - _KEYS)
+    if unknown:
+        raise WtshError(f"{where}: unknown key: {', '.join(unknown)}")
+    for key, value in data.items():
+        if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+            raise WtshError(f"{where}: {key} must be an array of strings")
+    for pattern in data.get("copy", []):
+        path = PurePosixPath(pattern)
+        if not path.parts or path.is_absolute() or ".." in path.parts:
+            raise WtshError(f"{where}: copy must stay inside the repository: {pattern!r}")
+        for part in path.parts:
+            if "**" in part and part != "**":
+                raise WtshError(
+                    f"{where}: copy glob must not contain ** "
+                    f"except as a whole path element: {pattern!r}"
+                )
+    return data
 
 
 def load_config(root: Path) -> Config:
+    """Read the config, appending the section of the running OS to the top level."""
     try:
         text = (root / CONFIG_FILE).read_text(encoding="utf-8")
         data = tomllib.loads(text)
@@ -45,42 +69,85 @@ def load_config(root: Path) -> Config:
         return Config()
     except (OSError, ValueError) as e:
         raise WtshError(f"{CONFIG_FILE}: {e}") from e
-    unknown = sorted(data.keys() - _KEYS)
+    sections = data.pop("os", {})
+    if not isinstance(sections, dict):
+        raise WtshError(f"{CONFIG_FILE}: os must be a table")
+    unknown = sorted(sections.keys() - set(_OS_NAMES))
     if unknown:
-        raise WtshError(f"{CONFIG_FILE}: unknown key: {', '.join(unknown)}")
-    for key, value in data.items():
-        if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
-            raise WtshError(f"{CONFIG_FILE}: {key} must be an array of strings")
-    for pattern in data.get("copy", []):
-        path = PurePosixPath(pattern)
-        if not path.parts or path.is_absolute() or ".." in path.parts:
-            raise WtshError(f"{CONFIG_FILE}: copy must stay inside the repository: {pattern!r}")
-        for part in path.parts:
-            if "**" in part and part != "**":
-                raise WtshError(
-                    f"{CONFIG_FILE}: copy glob must not contain ** "
-                    f"except as a whole path element: {pattern!r}"
-                )
-    return Config(**{key: tuple(value) for key, value in data.items()})
+        raise WtshError(f"{CONFIG_FILE}: unknown OS: {', '.join(unknown)}")
+    merged = _check_table(data, CONFIG_FILE)
+    # Every section is checked, so that a mistake shows up on any OS.
+    for name, section in sections.items():
+        where = f"{CONFIG_FILE}: os.{name}"
+        if not isinstance(section, dict):
+            raise WtshError(f"{where} must be a table")
+        _check_table(section, where)
+        if sys.platform.startswith(name):
+            for key, value in section.items():
+                merged[key] = merged.get(key, []) + value
+    return Config(**{key: tuple(value) for key, value in merged.items()})
 
 
-def _ignored(src: Path, exclude: str) -> set[str]:
-    out = git(src, "ls-files", "-z", "-o", "-i", exclude).stdout
+def _ignored(src: Path, *args: str) -> set[str]:
+    out = git(src, "ls-files", "-z", "-i", *args).stdout
     return {path for path in out.split("\0") if path}
 
 
 def _included_files(src: Path) -> list[Path]:
     if not (src / INCLUDE_FILE).is_file():
         return []
-    matched = _ignored(src, f"--exclude-from={INCLUDE_FILE}")
-    paths = sorted(matched & _ignored(src, "--exclude-standard"))
+    matched = _ignored(src, "-o", f"--exclude-from={INCLUDE_FILE}")
+    paths = sorted(matched & _ignored(src, "-o", "--exclude-standard"))
     # A trailing slash marks a nested repository, which git does not look into.
     return [src / p for p in paths if not p.endswith("/")]
 
 
-def _copy(src: Path, dst: Path, path: Path) -> None:
+def _excluded_paths(src: Path, patterns: tuple[str, ...]) -> set[str]:
+    """Return the files matching `patterns`, tracked or not."""
+    paths = _ignored(src, "-c", "-o", *(f"--exclude={p}" for p in patterns))
+    # A nested repository is listed as `dir/`.
+    return {p.rstrip("/") for p in paths}
+
+
+def _matches_any_depth(pattern: str) -> bool:
+    body = pattern.removeprefix("!")
+    return body.startswith("**/") or "/" not in body.rstrip("/")
+
+
+class _Exclusions:
+    """The paths not to copy. git does not look into nested repositories and submodules,
+    so each one is asked on its own, with the patterns that are not tied to the top level.
+    """
+
+    def __init__(self, src: Path, patterns: tuple[str, ...]) -> None:
+        self._src = src
+        self._nested_patterns = tuple(p for p in patterns if _matches_any_depth(p))
+        self._top = _excluded_paths(src, patterns)
+        self._nested: dict[Path, set[str]] = {}
+
+    def __contains__(self, relative: Path) -> bool:
+        # parents ends with ".", the top level itself.
+        chain = (relative, *relative.parents[:-1])
+        if any(p.as_posix() in self._top for p in chain):
+            return True
+        if not self._nested_patterns:
+            return False
+        for root in relative.parents[:-1]:
+            if not (self._src / root / ".git").exists():
+                continue
+            if root not in self._nested:
+                self._nested[root] = _excluded_paths(self._src / root, self._nested_patterns)
+            inner = relative.relative_to(root)
+            if any(p.as_posix() in self._nested[root] for p in (inner, *inner.parents[:-1])):
+                return True
+        return False
+
+
+def _copy(src: Path, dst: Path, path: Path, excluded: _Exclusions | None) -> None:
     relative = path.relative_to(src)
     if _NEVER_COPIED.intersection(relative.parts):
+        return
+    if excluded is not None and relative in excluded:
         return
     target = dst / relative
     for root, child in ((src, path), (dst, target)):
@@ -89,9 +156,12 @@ def _copy(src: Path, dst: Path, path: Path) -> None:
     if path.is_dir() and not path.is_symlink():
         if target.is_symlink() or (target.exists() and not target.is_dir()):
             return
-        target.mkdir(parents=True, exist_ok=True)
+        # With exclusions, a directory appears only as the parent of a copied file,
+        # so that an excluded one is not left behind empty.
+        if excluded is None:
+            target.mkdir(parents=True, exist_ok=True)
         for child in sorted(path.iterdir()):
-            _copy(src, dst, child)
+            _copy(src, dst, child, excluded)
     elif not (target.exists() or target.is_symlink()):
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(path, target, follow_symlinks=False)
@@ -101,8 +171,9 @@ def _copy(src: Path, dst: Path, path: Path) -> None:
 def copy_files(src: Path, dst: Path, config: Config) -> None:
     paths = [match for pattern in config.copy for match in sorted(src.glob(pattern))]
     try:
+        excluded = _Exclusions(src, config.exclude) if config.exclude else None
         for path in paths + _included_files(src):
-            _copy(src, dst, path)
+            _copy(src, dst, path, excluded)
     except OSError as e:
         raise WtshError(f"copy failed: {e}") from e
 
