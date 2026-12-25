@@ -102,20 +102,52 @@ def _included_files(src: Path) -> list[Path]:
     return [src / p for p in paths if not p.endswith("/")]
 
 
-def _excluded_paths(src: Path, patterns: tuple[str, ...]) -> set[str] | None:
-    """Return the files matching `patterns`, tracked or not, or None if there are no patterns."""
-    if not patterns:
-        return None
+def _excluded_paths(src: Path, patterns: tuple[str, ...]) -> set[str]:
+    """Return the files matching `patterns`, tracked or not."""
     paths = _ignored(src, "-c", "-o", *(f"--exclude={p}" for p in patterns))
     # A nested repository is listed as `dir/`.
     return {p.rstrip("/") for p in paths}
 
 
-def _copy(src: Path, dst: Path, path: Path, excluded: set[str] | None) -> None:
+def _matches_any_depth(pattern: str) -> bool:
+    body = pattern.removeprefix("!")
+    return body.startswith("**/") or "/" not in body.rstrip("/")
+
+
+class _Exclusions:
+    """The paths not to copy. git does not look into nested repositories and submodules,
+    so each one is asked on its own, with the patterns that are not tied to the top level.
+    """
+
+    def __init__(self, src: Path, patterns: tuple[str, ...]) -> None:
+        self._src = src
+        self._nested_patterns = tuple(p for p in patterns if _matches_any_depth(p))
+        self._top = _excluded_paths(src, patterns)
+        self._nested: dict[Path, set[str]] = {}
+
+    def __contains__(self, relative: Path) -> bool:
+        # parents ends with ".", the top level itself.
+        chain = (relative, *relative.parents[:-1])
+        if any(p.as_posix() in self._top for p in chain):
+            return True
+        if not self._nested_patterns:
+            return False
+        for root in relative.parents[:-1]:
+            if not (self._src / root / ".git").exists():
+                continue
+            if root not in self._nested:
+                self._nested[root] = _excluded_paths(self._src / root, self._nested_patterns)
+            inner = relative.relative_to(root)
+            if any(p.as_posix() in self._nested[root] for p in (inner, *inner.parents[:-1])):
+                return True
+        return False
+
+
+def _copy(src: Path, dst: Path, path: Path, excluded: _Exclusions | None) -> None:
     relative = path.relative_to(src)
     if _NEVER_COPIED.intersection(relative.parts):
         return
-    if excluded is not None and relative.as_posix() in excluded:
+    if excluded is not None and relative in excluded:
         return
     target = dst / relative
     for root, child in ((src, path), (dst, target)):
@@ -139,7 +171,7 @@ def _copy(src: Path, dst: Path, path: Path, excluded: set[str] | None) -> None:
 def copy_files(src: Path, dst: Path, config: Config) -> None:
     paths = [match for pattern in config.copy for match in sorted(src.glob(pattern))]
     try:
-        excluded = _excluded_paths(src, config.exclude)
+        excluded = _Exclusions(src, config.exclude) if config.exclude else None
         for path in paths + _included_files(src):
             _copy(src, dst, path, excluded)
     except OSError as e:

@@ -18,6 +18,8 @@ setup = ["pnpm install"]
 
 - `exclude`: 文字列の配列。gitignore 形式のパターン。一致するファイルはコピーしない。
   `.worktreeinclude` と `copy` の両方に効く。`node_modules` はどの階層にも一致する。
+  ネストしたリポジトリとサブモジュールの中では、`/` を含まない (または `**/` で始まる)
+  パターンだけが効く。
 - `[os.linux]` と `[os.darwin]`: 実行中の OS の節だけを使う。書けるキーはトップレベルと同じ
   (`copy`、`exclude`、`setup`、`before`、`after`、`teardown`)。
 - 合成: トップレベルの配列の後ろに、OS の節の配列を足す。置き換えはしない。

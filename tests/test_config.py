@@ -185,6 +185,16 @@ def test_exclude_negation_keeps_an_entry(repo, tmp_path):
     assert _copied(dst) == ["d", "d/keep"]
 
 
+@pytest.mark.parametrize("copy", ["vendor", "vendor/dep/*", "vendor/dep/node_modules/m"])
+def test_exclude_applies_inside_a_nested_repository(repo, tmp_path, copy):
+    dst = tmp_path / "dst"
+    dst.mkdir()
+    _write(repo, "vendor/dep/node_modules/m/i.js", "vendor/dep/a.log", "vendor/dep/keep")
+    subprocess.run(["git", "init", "-q"], cwd=repo / "vendor/dep", check=True)
+    copy_files(repo, dst, Config(copy=(copy,), exclude=("node_modules/", "**/*.log")))
+    assert [p for p in _copied(dst) if "node_modules" in p or p.endswith(".log")] == []
+
+
 def test_setup_runs_in_order_and_stops(tmp_path):
     with pytest.raises(WtshError):
         run_setup(tmp_path, ["echo 1 >> log", "false", "echo 2 >> log"], os.environ)

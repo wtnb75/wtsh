@@ -34,8 +34,9 @@ options, the `.wtsh.toml` settings (`copy`, `exclude`, `setup`, `before`, `after
 cleanup decides.
 
 `exclude` takes gitignore patterns for files not to copy, from `.worktreeinclude` or `copy`.
-With `exclude` set, empty directories are not copied. `[os.linux]` and `[os.darwin]` take the
-same settings and add them to the top-level ones on that OS:
+With `exclude` set, empty directories are not copied. Inside nested repositories and
+submodules, only patterns without a `/` (or starting with `**/`) apply. `[os.linux]` and
+`[os.darwin]` take the same settings and add them to the top-level ones on that OS:
 
 ```toml
 [os.darwin]
