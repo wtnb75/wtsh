@@ -91,10 +91,13 @@ def run_child(
                 previous[signum] = signal.signal(signum, handler)
         try:
             process = subprocess.Popen(list(argv), cwd=cwd, env=dict(env), pass_fds=pass_fds)
-        except FileNotFoundError:
-            log.error("command not found: %s", argv[0])
-            return ChildResult(127, bool(received))
         except OSError as e:
+            # A `before` hook can remove it, and Popen reports that like a missing command.
+            if not cwd.is_dir():
+                raise WtshError(f"cannot run {argv[0]}: the directory does not exist: {cwd}") from e
+            if isinstance(e, FileNotFoundError):
+                log.error("command not found: %s", argv[0])
+                return ChildResult(127, bool(received))
             raise WtshError(f"cannot run {argv[0]}: {e}") from e
         for signum in list(received):  # arrived before the child existed
             process.send_signal(signum)
