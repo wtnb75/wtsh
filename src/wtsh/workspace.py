@@ -13,6 +13,7 @@ from .git import (
     branch_exists,
     current_branch,
     git,
+    is_tracked_symlink,
     list_worktrees,
     rev_parse,
     was_renamed_from,
@@ -213,7 +214,18 @@ def unmarked_worktrees(repo: Repo, store: Store) -> dict[str, Path]:
     return found
 
 
+def _refuse_tracked_link(repo: Repo) -> None:
+    """A tracked `.wtsh` symlink would let the repository place worktrees anywhere.
+
+    A link that the user made and git does not track is allowed.
+    """
+    path = repo.main_worktree / WORKTREE_DIR
+    if path.is_symlink() and is_tracked_symlink(repo.main_worktree, path):
+        raise WtshError(f"{path} is a tracked symlink; remove it from the repository")
+
+
 def _open(repo: Repo, store: Store, name: str, opts: RunOptions) -> _Opened:
+    _refuse_tracked_link(repo)
     record = store.load(name)
     # No worktree carries a marker named `name`, yet `.wtsh/<name>` is a registered worktree.
     # The cheap marker lookup goes first; git is asked only when it finds none.

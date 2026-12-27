@@ -35,6 +35,7 @@
 
 - 名前: `validate_name` が、文字を `A-Za-z0-9._-` に限り、先頭の `-` を拒み、`git check-ref-format --branch wtsh/<name>` で確かめる。大文字小文字だけが違う名前は、記録と branch の両方で拒む。
 - `copy` のパターン: 空、絶対パス、`..` を含むもの、`**` を要素の一部に含むものを拒む。
+- worktree の置き場所: メイン worktree の `.wtsh` が git の追跡するシンボリックリンクなら、`run` は何も作らずに失敗する (リポジトリがリンク先を決めて、外に worktree を作らせない)。利用者が置いた追跡していないシンボリックリンクは許す。
 - コピー: コピー元とコピー先の親ディレクトリが、それぞれリポジトリの中に解決されることを確かめる。`.git` と `.wtsh` はコピーしない。シンボリックリンクはたどらない (`follow_symlinks=False`)。ディレクトリのシンボリックリンクは再帰しない。既にあるファイルは上書きしない。macOS ではシンボリックリンク以外を `clonefile` で複製し、できないときは `copy2` を使う。
 - git の呼び出し: 引数のリストで渡し、シェルを通さない。`LC_ALL=C` にする。`GIT_DIR` などリポジトリ固有の環境変数 (`git rev-parse --local-env-vars` の一覧。`GIT_CONFIG_PARAMETERS` と `GIT_CONFIG_COUNT` を除く) を取り除く。
 - 子プロセスの環境: `WTSH_*` (`WTSH_LOG_LEVEL` を除く) と同じ `GIT_*` を取り除き、`WTSH_NAME`、`WTSH_PATH`、`WTSH_ROOT`、`WTSH_BRANCH` を足す (`after` には `WTSH_EXIT_CODE` も足す)。
