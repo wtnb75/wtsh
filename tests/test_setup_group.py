@@ -3,6 +3,7 @@
 import os
 import signal
 import subprocess
+import sys
 import time
 
 import pytest
@@ -106,6 +107,97 @@ def test_ctrl_c_handled_by_setup_with_status_130_still_means_interrupt(repo, tmp
         tmp_path,
         f"trap 'exit 130' INT; touch '{tmp_path}/running'; sleep 30 & wait",
         {"running": b"\x03"},
+    )
+    assert code == 130
+    assert_rolled_back(repo)
+
+
+def waits_for_ctrl_z(tmp_path):
+    """A script that goes on only after it was stopped and continued."""
+    return (
+        f"trap \"touch '{tmp_path}/resumed'\" CONT; touch '{tmp_path}/running'; "
+        f"while [ ! -e '{tmp_path}/resumed' ]; do sleep 0.05; done"
+    )
+
+
+@pytest.mark.parametrize("kind", ["setup", "before", "after", "teardown"])
+def test_ctrl_z_does_not_stop_setup_or_hooks(repo, tmp_path, kind):
+    script = f"{waits_for_ctrl_z(tmp_path)}; touch '{tmp_path}/finished'"
+    (repo / ".wtsh.toml").write_text(f'{kind} = ["""{script}"""]\n')
+    _, code = run_on_pty(
+        repo,
+        ["run", "-n", "a", "--", "touch", str(tmp_path / "ran")],
+        {(tmp_path / "running").exists: b"\x1a"},
+    )
+    assert code == 0
+    assert (tmp_path / "finished").exists()
+    assert (tmp_path / "ran").exists()
+
+
+@pytest.mark.parametrize("kind", ["setup", "before", "after", "teardown"])
+def test_ctrl_c_after_ctrl_z_still_interrupts(repo, tmp_path, kind):
+    script = f"{waits_for_ctrl_z(tmp_path)}; touch '{tmp_path}/waiting'; sleep 30"
+    (repo / ".wtsh.toml").write_text(f'{kind} = ["""{script}"""]\n')
+    _, code = run_on_pty(
+        repo,
+        ["run", "-n", "a", "--", "true"],
+        {(tmp_path / "running").exists: b"\x1a", (tmp_path / "waiting").exists: b"\x03"},
+    )
+    assert code == 130
+    if kind == "setup":
+        assert_rolled_back(repo)
+
+
+SLOW_STOPPER = """
+import os, pathlib, signal, sys, time
+
+marks = pathlib.Path(sys.argv[1])
+resumed = False
+
+
+def on_tstp(signum, frame):
+    global resumed
+    time.sleep(0.3)  # like a pager restoring the screen before it stops
+    os.kill(os.getpid(), signal.SIGSTOP)
+    resumed = True
+
+
+signal.signal(signal.SIGTSTP, on_tstp)
+(marks / "running").touch()
+while not resumed:
+    time.sleep(0.05)
+(marks / "waiting").touch()
+if sys.argv[2:]:
+    time.sleep(30)
+"""
+
+
+def slow_stopper(tmp_path, *args):
+    """A command line for a child of `sh` that stops itself after `sh` was already continued."""
+    script = tmp_path / "slow_stopper.py"
+    script.write_text(SLOW_STOPPER)
+    return " ".join([f"'{sys.executable}'", f"'{script}'", f"'{tmp_path}'", *args])
+
+
+def test_ctrl_z_resumes_a_child_that_stops_itself_later(repo, tmp_path):
+    _, code = run_with_script(
+        repo,
+        tmp_path,
+        f"{slow_stopper(tmp_path)}; touch '{tmp_path}/finished'",  # keeps sh as the leader
+        {"running": b"\x1a"},
+        timeout=20,
+    )
+    assert code == 0
+    assert (tmp_path / "finished").exists()
+
+
+def test_ctrl_c_after_a_late_stop_still_interrupts(repo, tmp_path):
+    _, code = run_with_script(
+        repo,
+        tmp_path,
+        f"{slow_stopper(tmp_path, 'wait')}; true",
+        {"running": b"\x1a", "waiting": b"\x03"},
+        timeout=20,
     )
     assert code == 130
     assert_rolled_back(repo)

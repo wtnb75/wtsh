@@ -25,6 +25,8 @@ CONFIG_FILE = ".wtsh.toml"
 INCLUDE_FILE = ".worktreeinclude"
 _NEVER_COPIED = {".git", ".wtsh"}
 _GRACE_SECONDS = 3.0
+_RESEND_SECONDS = 2.0
+_RESEND_INTERVAL = 0.1
 
 
 @dataclass(frozen=True)
@@ -236,6 +238,37 @@ def _stop_group(process: subprocess.Popen) -> None:
         process.wait()
 
 
+def _wait_resuming(process: subprocess.Popen) -> int:
+    """Wait for the leader of a group that holds the terminal, undoing Ctrl-Z.
+
+    Nobody else would continue a stopped group, and the terminal would stay with it.
+    SIGCONT is repeated for a while after a stop: a member such as `less` handles SIGTSTP
+    and stops itself only later, which waitpid cannot see. It is not repeated forever,
+    so that programs reacting to SIGCONT are not disturbed for the rest of the command.
+    SIGTTIN and SIGTTOU are left alone: continuing would only repeat them.
+    """
+    resend_until = None
+    while True:
+        if resend_until is not None and time.monotonic() >= resend_until:
+            resend_until = None
+        flags = os.WUNTRACED if resend_until is None else os.WUNTRACED | os.WNOHANG
+        pid, status = os.waitpid(process.pid, flags)
+        if pid == 0:  # nothing new about the leader
+            time.sleep(_RESEND_INTERVAL)
+        elif not os.WIFSTOPPED(status):
+            process.returncode = os.waitstatus_to_exitcode(status)
+            return process.returncode
+        elif os.WSTOPSIG(status) in (signal.SIGTSTP, signal.SIGSTOP):
+            resend_until = time.monotonic() + _RESEND_SECONDS
+        else:
+            resend_until = None
+        if resend_until is not None:
+            try:
+                os.killpg(process.pid, signal.SIGCONT)
+            except (ProcessLookupError, PermissionError):
+                pass  # it died in the meantime; the next waitpid reports it
+
+
 def _run_in_group(command: str, cwd: Path, env: Mapping[str, str]) -> int:
     """Run `sh -c command` in its own process group, in the foreground of the terminal."""
     saved = save_terminal()
@@ -254,7 +287,8 @@ def _run_in_group(command: str, cwd: Path, env: Mapping[str, str]) -> int:
         process = subprocess.Popen(
             ["sh", "-c", command], cwd=cwd, env=dict(env), preexec_fn=enter_group
         )
-        code = process.wait()
+        # Without the terminal, stopping and continuing is left to whoever controls the job.
+        code = process.wait() if saved is None else _wait_resuming(process)
         if code in (-signal.SIGINT, 128 + signal.SIGINT):
             # Ctrl-C reached the command's group, not wtsh (the command may exit 130 itself).
             _stop_group(process)
