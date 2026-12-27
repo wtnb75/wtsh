@@ -111,6 +111,42 @@ def test_ctrl_c_handled_by_setup_with_status_130_still_means_interrupt(repo, tmp
     assert_rolled_back(repo)
 
 
+def waits_for_ctrl_z(tmp_path):
+    """A script that goes on only after it was stopped and continued."""
+    return (
+        f"trap \"touch '{tmp_path}/resumed'\" CONT; touch '{tmp_path}/running'; "
+        f"while [ ! -e '{tmp_path}/resumed' ]; do sleep 0.05; done"
+    )
+
+
+@pytest.mark.parametrize("kind", ["setup", "before", "after", "teardown"])
+def test_ctrl_z_does_not_stop_setup_or_hooks(repo, tmp_path, kind):
+    script = f"{waits_for_ctrl_z(tmp_path)}; touch '{tmp_path}/finished'"
+    (repo / ".wtsh.toml").write_text(f'{kind} = ["""{script}"""]\n')
+    _, code = run_on_pty(
+        repo,
+        ["run", "-n", "a", "--", "touch", str(tmp_path / "ran")],
+        {(tmp_path / "running").exists: b"\x1a"},
+    )
+    assert code == 0
+    assert (tmp_path / "finished").exists()
+    assert (tmp_path / "ran").exists()
+
+
+@pytest.mark.parametrize("kind", ["setup", "before", "after", "teardown"])
+def test_ctrl_c_after_ctrl_z_still_interrupts(repo, tmp_path, kind):
+    script = f"{waits_for_ctrl_z(tmp_path)}; touch '{tmp_path}/waiting'; sleep 30"
+    (repo / ".wtsh.toml").write_text(f'{kind} = ["""{script}"""]\n')
+    _, code = run_on_pty(
+        repo,
+        ["run", "-n", "a", "--", "true"],
+        {(tmp_path / "running").exists: b"\x1a", (tmp_path / "waiting").exists: b"\x03"},
+    )
+    assert code == 130
+    if kind == "setup":
+        assert_rolled_back(repo)
+
+
 def test_run_with_script_fails_with_output_when_the_deadline_passes(repo, tmp_path):
     with pytest.raises(pytest.fail.Exception, match=r"timed out.*never-made.*seen-text"):
         run_with_script(repo, tmp_path, "echo seen-text; sleep 5", {"never-made": b"x"}, timeout=2)
