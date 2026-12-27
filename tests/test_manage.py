@@ -2,7 +2,7 @@ import json
 import os
 
 import pytest
-from conftest import commit, git
+from conftest import DETACHED_OPERATIONS, commit, git, make_detached_and_return
 
 from wtsh.cli import main
 from wtsh.errors import WtshError
@@ -165,6 +165,15 @@ def test_remove_commit_made_detached_needs_force(repo, store):
     git(ws.path, "switch", "--detach")
     commit(ws.path, "work")
     git(ws.path, "switch", branch)
+    assert not rm(repo, store, "a", answer=True)
+    assert ws.path.exists()
+    assert rm(repo, store, "a", force=True)
+
+
+@pytest.mark.parametrize("how", DETACHED_OPERATIONS)
+def test_remove_detached_operation_needs_force(repo, store, tmp_path, how):
+    ws = make(repo, store, "a")
+    make_detached_and_return(ws.path, how, tmp_path)
     assert not rm(repo, store, "a", answer=True)
     assert ws.path.exists()
     assert rm(repo, store, "a", force=True)

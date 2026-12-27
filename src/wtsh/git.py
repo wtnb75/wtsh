@@ -2,6 +2,7 @@
 
 import logging
 import os
+import re
 import subprocess
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -37,6 +38,15 @@ IN_PROGRESS_MARKERS = (
     "CHERRY_PICK_HEAD",
     "REVERT_HEAD",
     "BISECT_LOG",
+)
+
+# HEAD reflog subjects of the operations that create a commit. Amends and rebases are left out.
+COMMIT_SUBJECT = re.compile(
+    r"(commit( \((?!amend\))[^)]*\))?|cherry-pick|revert|am):|merge |pull[ :]"
+)
+# `pull --rebase` logs its rebase steps under the pull command line, e.g. `pull -r (pick): msg`.
+PULL_REBASE_SUBJECT = re.compile(
+    r"pull .*?\((start|pick|reword|edit|squash|fixup|continue|merge|skip|finish)\): "
 )
 
 
@@ -171,11 +181,17 @@ def has_unreachable_commits(wt: Path) -> bool:
     return bool(_output(wt, *args))
 
 
+def creates_commit(subject: str) -> bool:
+    """Whether a HEAD reflog subject records an operation that creates a commit."""
+    return bool(COMMIT_SUBJECT.match(subject)) and not PULL_REBASE_SUBJECT.match(subject)
+
+
 def lost_commits(wt: Path) -> list[str]:
     """Commits that cleaning up the worktree would lose, oldest first.
 
-    These are the commits made by `git commit` while HEAD was detached (read from the HEAD
-    reflog) that no branch, tag or remote reaches. Amends, rebases and the like are ignored.
+    These are the commits made while HEAD was detached (by commit, cherry-pick, revert, merge,
+    am or pull, read from the HEAD reflog) that no branch, tag or remote reaches. Amends and
+    rebases are ignored.
     A detached HEAD that is itself on no branch counts too.
     """
     log = git(wt, "reflog", "show", "--format=%H%x09%gs", "HEAD", check=False)
@@ -186,7 +202,7 @@ def lost_commits(wt: Path) -> list[str]:
         if subject.startswith("checkout: moving from "):
             target = subject.rpartition(" to ")[2]
             detached = not branch_exists(wt, target)
-        elif detached and subject.startswith("commit:") and commit not in commits:
+        elif detached and creates_commit(subject) and commit not in commits:
             commits.append(commit)
     lost = []
     for commit in commits:

@@ -6,6 +6,7 @@ from conftest import commit, git
 from wtsh.errors import WtshError
 from wtsh.git import (
     GIT_LOCAL_VARS,
+    creates_commit,
     current_branch,
     discover,
     has_unreachable_commits,
@@ -74,6 +75,42 @@ def test_detached_commit_is_unreachable(repo):
     assert not has_unreachable_commits(repo)
     commit(repo, "a")
     assert has_unreachable_commits(repo)
+
+
+@pytest.mark.parametrize(
+    "subject",
+    [
+        "commit: msg",
+        "commit (merge): msg",
+        "commit (cherry-pick): msg",
+        "cherry-pick: msg",
+        "revert: msg",
+        "am: msg",
+        "merge topic: Merge made by the 'ort' strategy.",
+        "pull: Merge made by the 'ort' strategy.",
+        "pull --no-rebase /x (y): z main: Merge made by the 'ort' strategy.",
+    ],
+)
+def test_creates_commit(subject):
+    assert creates_commit(subject)
+
+
+@pytest.mark.parametrize(
+    "subject",
+    [
+        "commit (amend): msg",
+        "rebase (pick): msg",
+        "rebase (finish): returning to refs/heads/main",
+        "pull --rebase (pick): msg",
+        "pull -r origin main (start): checkout 1234",
+        "pull https://host/repo main (pick): msg",
+        "pull --rebase=merges (merge): msg",
+        "checkout: moving from main to 1234",
+        "reset: moving to HEAD~1",
+    ],
+)
+def test_does_not_create_commit(subject):
+    assert not creates_commit(subject)
 
 
 def test_is_ancestor(repo):
