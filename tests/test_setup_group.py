@@ -3,6 +3,7 @@
 import os
 import signal
 import subprocess
+import sys
 import time
 
 import pytest
@@ -145,6 +146,61 @@ def test_ctrl_c_after_ctrl_z_still_interrupts(repo, tmp_path, kind):
     assert code == 130
     if kind == "setup":
         assert_rolled_back(repo)
+
+
+SLOW_STOPPER = """
+import os, pathlib, signal, sys, time
+
+marks = pathlib.Path(sys.argv[1])
+resumed = False
+
+
+def on_tstp(signum, frame):
+    global resumed
+    time.sleep(0.3)  # like a pager restoring the screen before it stops
+    os.kill(os.getpid(), signal.SIGSTOP)
+    resumed = True
+
+
+signal.signal(signal.SIGTSTP, on_tstp)
+(marks / "running").touch()
+while not resumed:
+    time.sleep(0.05)
+(marks / "waiting").touch()
+if sys.argv[2:]:
+    time.sleep(30)
+"""
+
+
+def slow_stopper(tmp_path, *args):
+    """A command line for a child of `sh` that stops itself after `sh` was already continued."""
+    script = tmp_path / "slow_stopper.py"
+    script.write_text(SLOW_STOPPER)
+    return " ".join([f"'{sys.executable}'", f"'{script}'", f"'{tmp_path}'", *args])
+
+
+def test_ctrl_z_resumes_a_child_that_stops_itself_later(repo, tmp_path):
+    _, code = run_with_script(
+        repo,
+        tmp_path,
+        f"{slow_stopper(tmp_path)}; touch '{tmp_path}/finished'",  # keeps sh as the leader
+        {"running": b"\x1a"},
+        timeout=20,
+    )
+    assert code == 0
+    assert (tmp_path / "finished").exists()
+
+
+def test_ctrl_c_after_a_late_stop_still_interrupts(repo, tmp_path):
+    _, code = run_with_script(
+        repo,
+        tmp_path,
+        f"{slow_stopper(tmp_path, 'wait')}; true",
+        {"running": b"\x1a", "waiting": b"\x03"},
+        timeout=20,
+    )
+    assert code == 130
+    assert_rolled_back(repo)
 
 
 def test_run_with_script_fails_with_output_when_the_deadline_passes(repo, tmp_path):

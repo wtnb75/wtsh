@@ -25,6 +25,8 @@ CONFIG_FILE = ".wtsh.toml"
 INCLUDE_FILE = ".worktreeinclude"
 _NEVER_COPIED = {".git", ".wtsh"}
 _GRACE_SECONDS = 3.0
+_RESEND_SECONDS = 2.0
+_RESEND_INTERVAL = 0.1
 
 
 @dataclass(frozen=True)
@@ -240,14 +242,27 @@ def _wait_resuming(process: subprocess.Popen) -> int:
     """Wait for the leader of a group that holds the terminal, undoing Ctrl-Z.
 
     Nobody else would continue a stopped group, and the terminal would stay with it.
+    SIGCONT is repeated for a while after a stop: a member such as `less` handles SIGTSTP
+    and stops itself only later, which waitpid cannot see. It is not repeated forever,
+    so that programs reacting to SIGCONT are not disturbed for the rest of the command.
     SIGTTIN and SIGTTOU are left alone: continuing would only repeat them.
     """
+    resend_until = None
     while True:
-        _, status = os.waitpid(process.pid, os.WUNTRACED)
-        if not os.WIFSTOPPED(status):
+        if resend_until is not None and time.monotonic() >= resend_until:
+            resend_until = None
+        flags = os.WUNTRACED if resend_until is None else os.WUNTRACED | os.WNOHANG
+        pid, status = os.waitpid(process.pid, flags)
+        if pid == 0:  # nothing new about the leader
+            time.sleep(_RESEND_INTERVAL)
+        elif not os.WIFSTOPPED(status):
             process.returncode = os.waitstatus_to_exitcode(status)
             return process.returncode
-        if os.WSTOPSIG(status) in (signal.SIGTSTP, signal.SIGSTOP):
+        elif os.WSTOPSIG(status) in (signal.SIGTSTP, signal.SIGSTOP):
+            resend_until = time.monotonic() + _RESEND_SECONDS
+        else:
+            resend_until = None
+        if resend_until is not None:
             try:
                 os.killpg(process.pid, signal.SIGCONT)
             except (ProcessLookupError, PermissionError):
