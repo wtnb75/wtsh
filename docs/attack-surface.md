@@ -6,17 +6,17 @@
 ## 入口 (外から値が入る場所)
 
 - コマンドライン引数
-  - `run`: `-n NAME`、`--from REF`、`-b BRANCH`、`-w PATH`、`-- CMD ARG ...`。
+  - `run`: `-n NAME`、`--from REF`、`-b BRANCH`、`-w PATH`、`-- CMD ARG ...` (省略できる)。
   - `list`: `--format`。 `remove`: `NAME ...`、`-f`、`-D`。
   - `NAME` は `validate_name` で検証する。`-b BRANCH` と `--from REF` は wtsh では形を検証せず、git に渡す。
-  - `-- CMD ARG ...` はそのまま子プロセスとして実行する (シェルを通さない)。
+  - `-- CMD ARG ...` はそのまま子プロセスとして実行する (シェルを通さない)。`CMD` がないときは `$SHELL` (未設定か空なら `/bin/sh`) を起動する。
 - リポジトリの設定ファイル
   - `.wtsh.toml` の `copy` (glob の配列)、`setup`、`before`、`after`、`teardown` (どれもシェルのコマンドの配列)。読む場所は、実行した場所の worktree のトップ (`repo.toplevel`)。
   - `.wtsh.toml` の `exclude` (gitignore 形式のパターンの配列。`git ls-files` に `--exclude=` として渡し、一致したファイルはコピーしない) と、`[os.linux]`、`[os.darwin]` の節 (同じキーを持ち、その OS でトップレベルに足す)。
   - `.worktreeinclude`: `copy` に加えてコピーするファイルのパターン (git の ignore の書式)。
-  - `setup`、`before`、`after`、`teardown` は `sh -c` で実行する。つまり、`.wtsh.toml` を書ける人は、wtsh を動かす人の権限で任意のコマンドを実行できる。`before` と `after` は毎回の `run` で、`teardown` は `run` の後片付けと `wtsh remove` で worktree を削除する直前に実行する。`wtsh remove` の `teardown` は、`remove` を実行した場所の `.wtsh.toml` を読む。
+  - `setup`、`before`、`after`、`teardown` は `sh -c` で実行する。つまり、`.wtsh.toml` を書ける人は、wtsh を動かす人の権限で任意のコマンドを実行できる。`before` と `after` は `-w` を除く `run` で (`-w` では `.wtsh.toml` を読まず、フックも後片付けもしない)、`teardown` は `run` の後片付けと `wtsh remove` で worktree を削除する直前に実行する。`wtsh remove` の `teardown` は、`remove` を実行した場所の `.wtsh.toml` を読む。
 - 環境変数
-  - `WTSH_LOG_LEVEL`。`GIT_*` (git の呼び出しと子プロセスへ渡す前に、リポジトリ固有のものは取り除く)。`WTSH_*` (子プロセスに渡す前に取り除く)。
+  - `WTSH_LOG_LEVEL`。`GIT_*` (git の呼び出しと子プロセスへ渡す前に、リポジトリ固有のものは取り除く)。`WTSH_*` (子プロセスに渡す前に取り除く)。`SHELL` (`CMD` を省略したときに実行する)。
 - git の出力 (`worktree list`、`rev-parse`、`reflog`、`for-each-ref` など)。ブランチ名やパスに任意の文字が入りうる。
 - `.git/wtsh/` の中のファイル: 記録の JSON (`records/<name>.json`)、ロックファイル (`locks/`)、`repo.lock`。worktree の管理ディレクトリの目印 (`wtsh-name`)。
 - シグナル (SIGINT、SIGQUIT、SIGTERM、SIGHUP)、端末の入力 (確認のプロンプトの `y`)。
@@ -35,13 +35,13 @@
 
 - 名前: `validate_name` が、文字を `A-Za-z0-9._-` に限り、先頭の `-` を拒み、`git check-ref-format --branch wtsh/<name>` で確かめる。大文字小文字だけが違う名前は、記録と branch の両方で拒む。
 - `copy` のパターン: 空、絶対パス、`..` を含むもの、`**` を要素の一部に含むものを拒む。
-- コピー: コピー元とコピー先の親ディレクトリが、それぞれリポジトリの中に解決されることを確かめる。`.git` と `.wtsh` はコピーしない。シンボリックリンクはたどらない (`follow_symlinks=False`)。ディレクトリのシンボリックリンクは再帰しない。既にあるファイルは上書きしない。
+- コピー: コピー元とコピー先の親ディレクトリが、それぞれリポジトリの中に解決されることを確かめる。`.git` と `.wtsh` はコピーしない。シンボリックリンクはたどらない (`follow_symlinks=False`)。ディレクトリのシンボリックリンクは再帰しない。既にあるファイルは上書きしない。macOS ではシンボリックリンク以外を `clonefile` で複製し、できないときは `copy2` を使う。
 - git の呼び出し: 引数のリストで渡し、シェルを通さない。`LC_ALL=C` にする。`GIT_DIR` などリポジトリ固有の環境変数 (`git rev-parse --local-env-vars` の一覧。`GIT_CONFIG_PARAMETERS` と `GIT_CONFIG_COUNT` を除く) を取り除く。
-- 子プロセスの環境: `WTSH_*` (`WTSH_LOG_LEVEL` を除く) と同じ `GIT_*` を取り除き、`WTSH_NAME`、`WTSH_PATH`、`WTSH_ROOT`、`WTSH_BRANCH` を足す。
+- 子プロセスの環境: `WTSH_*` (`WTSH_LOG_LEVEL` を除く) と同じ `GIT_*` を取り除き、`WTSH_NAME`、`WTSH_PATH`、`WTSH_ROOT`、`WTSH_BRANCH` を足す (`after` には `WTSH_EXIT_CODE` も足す)。
 - 排他と一貫性: リポジトリ全体の mutex (`repo.lock`) と、worktree ごとの `flock` (セッションのロック、setup のロック)。記録の保存は一時ファイルに書いてから `os.replace` する。
-- 後片付けでの作業の保護: 未コミットの変更、進行中の rebase や merge、detached HEAD で作ったどの branch にもないコミットがあれば、worktree を消さない (確認するか、残す)。branch は wtsh が作ったものだけを、何も失わないときだけ消す。
+- 後片付けでの作業の保護: 未コミットの変更、進行中の rebase や merge、detached HEAD で `git commit` して作ったどの branch にもないコミット (branch に戻った後は、cherry-pick、revert、merge で作ったコミットと、conflict を解決して `git commit` したコミットを検出しない。終了時に HEAD が detached で、どの branch にもなければ検出する) があれば、worktree を消さない (確認するか、残す)。branch は wtsh が作ったものだけを、何も失わないときだけ消す。
 - 設定の検査: `.wtsh.toml` の未知のキーと型の誤りを拒む。
-- 子プロセスと setup などのコマンド: setup、before、after、teardown は独立したプロセスグループで動かし、中断時はグループ全体を止める。before、after、teardown の失敗は警告にとどめ、コマンドの終了コードを変えない。teardown は repo の mutex を持たずに実行する (その中から wtsh を呼んでも止まらない)。シグナルは子に転送する。
+- 子プロセスと setup などのコマンド: setup、before、after、teardown は独立したプロセスグループで動かし、中断時はグループ全体を止める。before、after、teardown の失敗は警告にとどめ、コマンドの終了コードを変えない。teardown は repo の mutex を持たずに実行する (その中から wtsh を呼んでも止まらない)。SIGTERM と SIGHUP は子に転送する。SIGINT と SIGQUIT は、wtsh が端末のフォアグラウンドでないときだけ転送する (フォアグラウンドなら端末が子にも届ける)。
 - CI: `permissions: contents: read`。`pull_request_target` は使わない。シークレットは使わない。
 
 ## 守るもの
