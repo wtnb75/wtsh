@@ -2,7 +2,7 @@ import os
 import shutil
 
 import pytest
-from conftest import commit, git
+from conftest import commit, git, wtsh
 
 from wtsh.errors import WtshError
 from wtsh.git import branch_exists, current_branch, discover, is_dirty, list_worktrees
@@ -269,3 +269,75 @@ def test_new_b_branch_differing_only_in_case_is_rejected(repo, store):
     with pytest.raises(WtshError, match="differs only in case from Topic"):
         run(repo, store, name="t", branch="topic")
     assert store.all() == []
+
+
+def _track_link(repo, outside, entry=".wtsh"):
+    outside.mkdir()
+    (repo / entry).symlink_to(outside)
+    git(repo, "add", "-f", entry)
+    git(repo, "commit", "-m", "link")
+
+
+def _state(repo):
+    return (
+        git(repo, "worktree", "list"),
+        git(repo, "for-each-ref", "refs/heads/"),
+    )
+
+
+def _assert_refused(repo, outside, *args, cwd=None):
+    before = _state(repo)
+    result = wtsh(cwd or repo, "run", *args, "--", "true")
+    assert result.returncode == 125, result.stderr
+    assert "tracked symlink" in result.stderr
+    assert list(outside.iterdir()) == []
+    assert _state(repo) == before
+
+
+@pytest.mark.parametrize("args", [(), ("-n", "a"), ("-b", "topic")])
+def test_tracked_wtsh_link_is_refused(repo, tmp_path, args):
+    outside = tmp_path / "outside"
+    _track_link(repo, outside)
+    _assert_refused(repo, outside, *args)
+
+
+def test_tracked_wtsh_link_is_refused_from_a_linked_worktree(repo, tmp_path):
+    linked = tmp_path / "linked"
+    git(repo, "worktree", "add", str(linked), "-b", "other")
+    outside = tmp_path / "outside"
+    _track_link(repo, outside)
+    _assert_refused(repo, outside, "-n", "a", cwd=linked)
+
+
+def test_tracked_wtsh_link_is_refused_on_resume(repo, store, tmp_path):
+    ws = run(repo, store, name="a")
+    done(ws)
+    git(repo, "worktree", "remove", str(ws.path))
+    (repo / ".wtsh").rmdir()
+    outside = tmp_path / "outside"
+    _track_link(repo, outside)
+    _assert_refused(repo, outside, "-n", "a")
+    assert store.load("a").branch == "wtsh/a"
+
+
+def test_tracked_wtsh_link_differing_in_case_is_refused(repo, tmp_path):
+    outside = tmp_path / "outside"
+    _track_link(repo, outside, ".WTSH")
+    if not (repo / ".wtsh").is_symlink():
+        pytest.skip("case-sensitive filesystem")
+    _assert_refused(repo, outside, "-n", "a")
+
+
+@pytest.mark.parametrize("tracked_below", [False, True])
+def test_untracked_wtsh_link_is_allowed(repo, tmp_path, tracked_below):
+    if tracked_below:  # tracked files under .wtsh/, then replaced by the user's own link
+        (repo / ".wtsh").mkdir()
+        git(repo, "config", "core.excludesFile", os.devnull)
+        commit(repo, ".wtsh/file")
+        shutil.rmtree(repo / ".wtsh")
+    outside = tmp_path.resolve() / "outside"
+    outside.mkdir()
+    (repo / ".wtsh").symlink_to(outside)
+    result = wtsh(repo, "run", "-n", "a", "--", "pwd", "-P")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == str(outside / "a")

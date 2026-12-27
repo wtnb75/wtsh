@@ -111,6 +111,22 @@ def discover(cwd: Path) -> Repo:
     return Repo(toplevel=toplevel, common_dir=Path(common), main_worktree=main.path)
 
 
+def is_tracked_symlink(root: Path, link: Path) -> bool:
+    """Whether the symlink `link`, directly under `root`, is one that the index tracks."""
+    target = link.lstat()
+    for entry in git(root, "ls-files", "-s", "-z").stdout.split("\0"):
+        meta, _, name = entry.partition("\t")
+        if not meta.startswith("120000 ") or "/" in name:
+            continue
+        # Compare the files, not the names: the filesystem may ignore case (`.WTSH`).
+        try:
+            if os.path.samestat((root / name).lstat(), target):
+                return True
+        except FileNotFoundError:
+            continue
+    return False
+
+
 def list_worktrees(cwd: Path) -> list[Worktree]:
     worktrees = []
     fields: dict[str, str] = {}
