@@ -201,7 +201,7 @@ def test_remote_hint_not_printed_when_creation_fails(repo, store, caplog):
         ({"branch": "wtsh/a", "name": "other"}, "-n a"),
         ({"name": "orphan"}, "already exists"),
         ({"branch": "spare-x", "name": "s"}, "uses branch"),
-        ({"name": "gone"}, "-b"),
+        ({"name": "gone"}, "wtsh remove gone"),
         ({"worktree": "/"}, "not a worktree"),
         ({"name": "x", "from_ref": "nope"}, "unknown revision"),
         ({"name": "a/b"}, "invalid name"),

@@ -85,7 +85,15 @@ def _prepare(repo: Repo, store: Store, opts: RunOptions) -> Workspace:
     else:
         name = None  # automatic: chosen under the mutex, so that it is not taken
     if name is not None:
-        validate_name(name)
+        try:
+            validate_name(name)
+        except WtshError:
+            # A branch that is itself the name is a bad branch name, which -n would not fix.
+            if opts.name is None and name != opts.branch:
+                raise WtshError(
+                    f"cannot make a name from branch {opts.branch!r}; give one with -n"
+                ) from None
+            raise
     opened, config = _open_after_setup(repo, store, name, opts)
     if opened.setup_lock:
         try:
@@ -239,7 +247,7 @@ def _resume(repo: Repo, store: Store, record: Record, opts: RunOptions) -> _Open
         lock = _shared(store.lock(name), name)
         return _Opened(Workspace(name, path, cleanup=True, lock=lock))
     if branch is None:
-        raise WtshError(f"branch {record.branch} of {name} is gone; use -b <branch>")
+        raise WtshError(f"branch {record.branch} of {name} is gone; run: wtsh remove {name}")
     lock = _exclusive(store, name)
     if path is not None:  # registered, but the directory was deleted by hand
         git(repo.main_worktree, "worktree", "remove", "--force", str(path))

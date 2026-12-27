@@ -120,6 +120,13 @@ def remove_worktree_and_branch(
     removed = git(repo.main_worktree, "worktree", "remove", *options, str(path), check=False)
     if removed.returncode != 0:
         _keep(record, path, removed.stderr.strip())
+        # git refuses to remove submodules without --force even when nothing has changed.
+        if "containing submodules" in removed.stderr:
+            log.warning(
+                "to remove it, losing uncommitted changes and commits made in its submodules: "
+                "wtsh remove -f %s",
+                record.name,
+            )
         return False
     log.info("removed %s", path)
     return drop_branch(repo, store, record, delete_branch)
