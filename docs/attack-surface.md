@@ -39,7 +39,7 @@
 - git の呼び出し: 引数のリストで渡し、シェルを通さない。`LC_ALL=C` にする。`GIT_DIR` などリポジトリ固有の環境変数 (`git rev-parse --local-env-vars` の一覧。`GIT_CONFIG_PARAMETERS` と `GIT_CONFIG_COUNT` を除く) を取り除く。
 - 子プロセスの環境: `WTSH_*` (`WTSH_LOG_LEVEL` を除く) と同じ `GIT_*` を取り除き、`WTSH_NAME`、`WTSH_PATH`、`WTSH_ROOT`、`WTSH_BRANCH` を足す (`after` には `WTSH_EXIT_CODE` も足す)。
 - 排他と一貫性: リポジトリ全体の mutex (`repo.lock`) と、worktree ごとの `flock` (セッションのロック、setup のロック)。記録の保存は一時ファイルに書いてから `os.replace` する。
-- 後片付けでの作業の保護: 未コミットの変更、進行中の rebase や merge、detached HEAD で `git commit` して作ったどの branch にもないコミット (branch に戻った後は、cherry-pick、revert、merge で作ったコミットと、conflict を解決して `git commit` したコミットを検出しない。終了時に HEAD が detached で、どの branch にもなければ検出する) があれば、worktree を消さない (確認するか、残す)。branch は wtsh が作ったものだけを、何も失わないときだけ消す。
+- 後片付けでの作業の保護: 未コミットの変更、進行中の rebase や merge、detached HEAD で作ったどの branch にもないコミット (commit、cherry-pick、revert、merge、am、pull で作ったもの。conflict を解決した `git commit` を含む。branch に戻った後は、amend や rebase などほかの操作で作ったコミットを検出しない。終了時に HEAD が detached で、どの branch にもなければ検出する) があれば、worktree を消さない (確認するか、残す)。branch は wtsh が作ったものだけを、何も失わないときだけ消す。
 - 設定の検査: `.wtsh.toml` の未知のキーと型の誤りを拒む。
 - 子プロセスと setup などのコマンド: setup、before、after、teardown は独立したプロセスグループで動かし、中断時はグループ全体を止める。before、after、teardown の失敗は警告にとどめ、コマンドの終了コードを変えない。teardown は repo の mutex を持たずに実行する (その中から wtsh を呼んでも止まらない)。SIGTERM と SIGHUP は子に転送する。SIGINT と SIGQUIT は、wtsh が端末のフォアグラウンドでないときだけ転送する (フォアグラウンドなら端末が子にも届ける)。
 - CI: `permissions: contents: read`。`pull_request_target` は使わない。シークレットは使わない。

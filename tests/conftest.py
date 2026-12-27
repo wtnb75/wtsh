@@ -90,6 +90,62 @@ def run_on_pty(cwd, args, steps=None, *, timeout=20, env=None, before_send=None)
     return output, os.waitstatus_to_exitcode(status)
 
 
+DETACHED_OPERATIONS = (
+    "cherry-pick",
+    "revert",
+    "merge",
+    "am",
+    "pull",
+    "merge-conflict",
+    "cherry-pick-conflict",
+)
+
+
+def make_detached_and_return(path: Path, how: str, tmp_path: Path) -> str:
+    """Create a commit with `how` on a detached HEAD, switch back, and return its hash.
+
+    Everything the operation starts from stays on a branch, so only the new commit is lost.
+    """
+    branch = git(path, "symbolic-ref", "--short", "HEAD")
+    git(path, "switch", "-c", "source")
+    commit(path, "f")
+    git(path, "switch", "-c", "base", branch)
+    if how.endswith("-conflict"):
+        (path / "f").write_text("base")
+        git(path, "add", "f")
+        git(path, "commit", "-m", "base")
+    else:
+        commit(path, "g")
+    git(path, "switch", branch)
+    # Detach by hash: `switch --detach <branch>` is recorded like a switch to the branch.
+    git(path, "switch", "--detach", git(path, "rev-parse", "base"))
+
+    if how in ("merge-conflict", "cherry-pick-conflict"):
+        with pytest.raises(subprocess.CalledProcessError):
+            git(path, how.removesuffix("-conflict"), "source")
+        (path / "f").write_text("resolved")
+        git(path, "add", "f")
+        git(path, "commit", "--no-edit")
+    elif how == "cherry-pick":
+        git(path, "cherry-pick", "source")
+    elif how == "revert":
+        git(path, "revert", "--no-edit", "HEAD")
+    elif how == "merge":
+        git(path, "merge", "--no-ff", "--no-edit", "source")
+    elif how == "am":
+        patch = tmp_path / "source.patch"
+        patch.write_text(git(path, "format-patch", "-1", "source", "--stdout") + "\n")
+        git(path, "am", str(patch))
+    elif how == "pull":
+        git(path, "pull", "--no-rebase", "--no-ff", "--no-edit", ".", "source")
+    else:
+        raise ValueError(how)
+
+    lost = git(path, "rev-parse", "HEAD")
+    git(path, "switch", branch)
+    return lost
+
+
 @pytest.fixture(autouse=True)
 def isolated_env(monkeypatch):
     for key in list(os.environ):

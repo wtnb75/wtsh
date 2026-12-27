@@ -1,5 +1,5 @@
 import pytest
-from conftest import commit, git
+from conftest import DETACHED_OPERATIONS, commit, git, make_detached_and_return
 
 from wtsh.cleanup import cleanup
 from wtsh.git import branch_exists, discover
@@ -102,6 +102,28 @@ def test_amend_on_branch_is_cleaned_up(repo, store, caplog):
     ws = start(repo, store)
     commit(ws.path, "work")
     git(ws.path, "commit", "--amend", "-m", "again")
+    finish(repo, store, ws)
+    assert not ws.path.exists()
+    assert "detached" not in caplog.text
+
+
+@pytest.mark.parametrize("how", DETACHED_OPERATIONS)
+def test_detached_operation_is_kept_with_hash(repo, store, caplog, tmp_path, how):
+    ws = start(repo, store)
+    lost = make_detached_and_return(ws.path, how, tmp_path)
+    assert finish(repo, store, ws, True) == []
+    assert ws.path.exists()
+    assert lost in caplog.text
+
+
+@pytest.mark.parametrize("command", [("rebase",), ("pull", "--rebase", ".")])
+def test_rebase_on_branch_is_cleaned_up(repo, store, caplog, command):
+    ws = start(repo, store)
+    commit(ws.path, "work")
+    before = git(ws.path, "rev-parse", "HEAD")
+    commit(repo, "upstream")
+    git(ws.path, *command, "main")
+    assert git(ws.path, "rev-parse", "HEAD") != before
     finish(repo, store, ws)
     assert not ws.path.exists()
     assert "detached" not in caplog.text

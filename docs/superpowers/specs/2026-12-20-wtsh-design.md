@@ -66,7 +66,7 @@ AI エージェントを、隔離した作業場所 (git worktree) で動かす�
 - 未コミットの変更があれば y/n を聞く。`-f` は聞かずに削除する。端末がなく `-f` もなければ、削除せずにエラー
 - `-D` は、`wtsh` が作った branch をコミットがあっても削除する。`-b` で指定した既存の branch は削除しない
 - 実行中のものは削除しない (`-f` でも同じ)
-- detached HEAD の間に `commit` で作ったコミットが、どの branch・tag・remote からも届かない worktree は、`-f` がなければ削除しない (コミットの hash を表示する)
+- detached HEAD の間に作ったコミット (対象の操作は「終了時の後片付け」を参照) が、どの branch・tag・remote からも届かない worktree は、`-f` がなければ削除しない (コミットの hash を表示する)
 - `branch-only` と `missing` は、記録を削除する (branch は `-D` のときだけ削除)
 
 ## 作成と準備
@@ -106,7 +106,7 @@ setup = ["pnpm install"]           # run with `sh -c`, in order
 
 上から順に判定する。
 
-1. **失われるコミットがある** → worktree を残し、コミットの hash を示して警告する。失われるコミットとは、HEAD の reflog で detached の間に `commit` で作られ (amend、rebase などは対象外)、どの branch・tag・remote からも届かないもの (`git rev-list <hash> --not --branches --tags --remotes` に出力がある)。現在 detached の HEAD 自身がどの branch にもない場合も同じ扱い。コミットを branch などから届くようにすれば、次の終了時に削除できる
+1. **失われるコミットがある** → worktree を残し、コミットの hash を示して警告する。失われるコミットとは、HEAD の reflog で detached の間に `commit` (merge や cherry-pick の conflict 解決後の `git commit` を含む)、`cherry-pick`、`revert`、`merge`、`am`、`pull` で作られ (amend と rebase は対象外。`pull --rebase` の rebase も同じ)、どの branch・tag・remote からも届かないもの (`git rev-list <hash> --not --branches --tags --remotes` に出力がある)。現在 detached の HEAD 自身がどの branch にもない場合も同じ扱い。コミットを branch などから届くようにすれば、次の終了時に削除できる
 2. **未コミットの変更、または rebase / merge などの途中** → y/n (既定は n)
    - 質問は stderr に出し、stdin から読む。どちらかが端末でない場合、EOF、Ctrl-C の場合は残す
    - y なら worktree を削除し、branch は下の 3 のルールで扱う (コミットは残る)
@@ -145,7 +145,7 @@ setup = ["pnpm install"]           # run with `sh -c`, in order
 - 元の作業ツリーでの `git clean -ff` に `-x` を付けると `.wtsh/` の worktree も消える
 - `.gitignore` にないファイルをコピーすると、未コミットの変更とみなされ、毎回 y/n を聞かれる
 - 管理下の worktree で `-w` の `run` が最後に終了した場合、変更がなくても worktree は残る
-- detached HEAD でのコミットの検出は reflog の `commit:` だけを見る。detached の間の amend や rebase で作ったコミットは検出しない
+- detached HEAD でのコミットの検出は、reflog の `commit` (`commit (amend)` を除く)、`cherry-pick`、`revert`、`merge`、`am`、`pull` の行だけを見る。detached の間の amend や rebase (`pull --rebase` を含む) と、この一覧にない操作で作ったコミットは検出しない (終了時に HEAD が detached のままで、どの branch にもなければ検出する)
 - `.wtsh.toml` の `setup` はそのまま実行される。信頼できないリポジトリでは使わない
 
 ## Claude が決めた点 (要確認)
