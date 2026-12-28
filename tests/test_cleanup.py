@@ -216,14 +216,13 @@ def test_reset_on_branch_is_cleaned_up(repo, store, caplog):
 
 
 @pytest.mark.parametrize("command", [("rebase",), ("pull", "--rebase", ".")])
-def test_conflict_commit_in_branch_rebase_is_cleaned_up(repo, store, caplog, command):
+def test_conflict_commit_in_branch_rebase_is_kept(repo, store, caplog, command):
     ws = start(repo, store)
     # The conflict is on the first of two commits, so the resolved commit is never a branch tip.
     (ws.path / "f").write_text("ours")
     git(ws.path, "add", "f")
     git(ws.path, "commit", "-m", "ours")
-    # Its message must not be taken for the start of the rebase.
-    commit(ws.path, "second (start): x")
+    commit(ws.path, "second")
     commit(repo, "f")
     with pytest.raises(subprocess.CalledProcessError):
         git(ws.path, *command, "main")
@@ -235,9 +234,60 @@ def test_conflict_commit_in_branch_rebase_is_cleaned_up(repo, store, caplog, com
     git(ws.path, "reset", "--hard", "main")
     assert not git(repo, "for-each-ref", "--contains", resolved)
     assert resolved not in git(repo, "log", "-g", "--format=%H", "wtsh/a")
-    finish(repo, store, ws)
-    assert not ws.path.exists()
-    assert "detached" not in caplog.text
+    assert finish(repo, store, ws, True) == []
+    assert ws.path.exists()
+    assert resolved in caplog.text
+
+
+def conflicting_commits(repo, ws):
+    """Two commits on the branch, the first of which conflicts with main."""
+    (ws.path / "f").write_text("ours")
+    git(ws.path, "add", "f")
+    git(ws.path, "commit", "-m", "ours")
+    commit(ws.path, "second")
+    commit(repo, "f")
+
+
+def resolve_and_commit(ws):
+    (ws.path / "f").write_text("resolved")
+    git(ws.path, "add", "f")
+    git(ws.path, "commit", "-m", "resolved")
+    return git(ws.path, "rev-parse", "HEAD")
+
+
+def test_commit_in_rebase_of_a_deleted_branch_is_kept(repo, store, caplog):
+    ws = start(repo, store)
+    conflicting_commits(repo, ws)
+    git(ws.path, "switch", "-c", "tmp")
+    with pytest.raises(subprocess.CalledProcessError):
+        git(ws.path, "rebase", "main")
+    lost = resolve_and_commit(ws)
+    git(ws.path, "-c", "core.editor=true", "rebase", "--continue")
+    git(ws.path, "switch", "wtsh/a")
+    git(ws.path, "branch", "-D", "tmp")
+    assert finish(repo, store, ws, True) == []
+    assert ws.path.exists()
+    assert lost in caplog.text
+
+
+@pytest.mark.parametrize("abandon", ["reset", "checkout"])
+def test_commit_abandoned_during_branch_rebase_is_kept(repo, store, caplog, abandon):
+    ws = start(repo, store)
+    conflicting_commits(repo, ws)
+    git(ws.path, "switch", "--detach", "HEAD")
+    with pytest.raises(subprocess.CalledProcessError):
+        git(ws.path, "rebase", "main", "wtsh/a")
+    stop = resolve_and_commit(ws)
+    commit(ws.path, "extra")
+    lost = git(ws.path, "rev-parse", "HEAD")
+    if abandon == "reset":
+        git(ws.path, "reset", "--hard", "HEAD^")
+    else:
+        git(ws.path, "checkout", "--detach", stop)
+    git(ws.path, "-c", "core.editor=true", "rebase", "--continue")
+    assert finish(repo, store, ws, True) == []
+    assert ws.path.exists()
+    assert lost in caplog.text
 
 
 def test_commit_detached_by_hash_is_kept_after_rebase(repo, store, caplog):

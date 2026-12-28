@@ -106,7 +106,7 @@ setup = ["pnpm install"]           # run with `sh -c`, in order
 
 上から順に判定する。
 
-1. **失われるコミットがある** → worktree を残し、コミットの hash を示して警告する。失われるコミットとは、HEAD の reflog で `commit` (merge や cherry-pick の conflict 解決後の `git commit` を含む)、`cherry-pick`、`revert`、`merge`、`am`、`pull` で作られ (amend と rebase は対象外。`pull --rebase` の rebase も同じ)、どの branch・tag・remote からも届かず (`git rev-list <hash> --not --branches --tags --remotes` に出力がある)、どの branch の reflog にも作成が記録されていないもの (branch の reflog に同じ hash と同じ subject の行がある。fast-forward の行は数えない)。branch を対象にした rebase の `start` から `finish` (`returning to refs/heads/...`) までに作ったコミットは、その branch のものとして除く。ただし途中で `checkout` (`switch`) して HEAD を移した後のコミットと、`rebase --abort` で終わった rebase 中のコミットは除かない。現在 detached の HEAD 自身がどの branch にもない場合も同じ扱い。コミットを branch などから届くようにすれば、次の終了時に削除できる
+1. **失われるコミットがある** → worktree を残し、コミットの hash を示して警告する。失われるコミットとは、HEAD の reflog で `commit` (merge や cherry-pick の conflict 解決後の `git commit` を含む)、`cherry-pick`、`revert`、`merge`、`am`、`pull` で作られ (amend と rebase は対象外。`pull --rebase` の rebase も同じ)、どの branch・tag・remote からも届かず (`git rev-list <hash> --not --branches --tags --remotes` に出力がある)、どの branch の reflog にも作成が記録されていないもの (branch の reflog に同じ hash と同じ subject の行がある。fast-forward の行は数えない)。rebase の途中で手で `git commit` したコミット (conflict の解決を含む) も同じ基準で数える。現在 detached の HEAD 自身がどの branch にもない場合も同じ扱い。コミットを branch などから届くようにすれば、次の終了時に削除できる
 2. **未コミットの変更、または rebase / merge などの途中** → y/n (既定は n)
    - 質問は stderr に出し、stdin から読む。どちらかが端末でない場合、EOF、Ctrl-C の場合は残す
    - y なら worktree を削除し、branch は下の 3 のルールで扱う (コミットは残る)
@@ -145,7 +145,8 @@ setup = ["pnpm install"]           # run with `sh -c`, in order
 - 元の作業ツリーでの `git clean -ff` に `-x` を付けると `.wtsh/` の worktree も消える
 - `.gitignore` にないファイルをコピーすると、未コミットの変更とみなされ、毎回 y/n を聞かれる
 - 管理下の worktree で `-w` の `run` が最後に終了した場合、変更がなくても worktree は残る
-- 失われるコミットの検出は、reflog の `commit` (`commit (amend)` を除く)、`cherry-pick`、`revert`、`merge`、`am`、`pull` の行だけを見る。amend や rebase (`pull --rebase` を含む) で作ったコミットと、この一覧にない操作で作ったコミットは検出しない (終了時に HEAD が detached のままで、どの branch にもなければ検出する)
+- 失われるコミットの検出は、reflog の `commit` (`commit (amend)` を除く)、`cherry-pick`、`revert`、`merge`、`am`、`pull` の行だけを見る。amend や rebase (`pull --rebase` を含む) 自身が作ったコミット (途中で手で `git commit` したものは含まない) と、この一覧にない操作で作ったコミットは検出しない (終了時に HEAD が detached のままで、どの branch にもなければ検出する)
+- rebase の途中で手で `git commit` したコミットが後で破棄され、どの ref からも届かず、branch の reflog にも記録がないと、worktree は残る (コミットを失うよりよいので許容する)
 - `.wtsh.toml` の `setup` はそのまま実行される。信頼できないリポジトリでは使わない
 
 ## Claude が決めた点 (要確認)

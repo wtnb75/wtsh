@@ -44,14 +44,11 @@ IN_PROGRESS_MARKERS = (
 COMMIT_SUBJECT = re.compile(
     r"(commit( \((?!amend\))[^)]*\))?|cherry-pick|revert|am):|merge |pull[ :]"
 )
-# The step that a rebase line records. Only the first parenthesis counts: a commit message
-# follows it. `pull --rebase` logs its steps under the pull command line, e.g.
-# `pull -r (pick): msg`. A rebase of a branch (by `rebase` or `pull --rebase`) goes from `start` to
-# `finish` "returning to" the branch. Rebases of a detached HEAD never return to one.
+# A rebase step creates no commit of its own to report. `pull --rebase` logs its steps under the
+# pull command line, e.g. `pull -r (pick): msg`, which looks like a pull. Only the first
+# parenthesis counts: a commit message follows it.
 REBASE_STEP_SUBJECT = re.compile(
-    r"(?:rebase|pull)\b.*?"
-    r"\((start|pick|reword|edit|squash|fixup|continue|merge|skip|finish|abort)\): "
-    r"(returning to refs/heads/)?"
+    r"pull\b.*?\((?:start|pick|reword|edit|squash|fixup|continue|merge|skip|finish|abort)\): "
 )
 # A fast-forward records a commit that already existed.
 FAST_FORWARD_SUBJECT = re.compile(
@@ -215,30 +212,14 @@ def creates_commit(subject: str) -> bool:
 
 
 def committed_in_head_reflog(wt: Path) -> list[tuple[str, str]]:
-    """The (commit, reflog subject) pairs that the HEAD reflog records as created, oldest first.
-
-    Commits made while a branch was being rebased are left out: they are part of that branch.
-    Those made after an explicit checkout during the rebase, or in an aborted one, are not.
-    """
+    """The (commit, reflog subject) pairs that the HEAD reflog records as created, oldest first."""
     log = git(wt, "reflog", "show", "--format=%H%x09%gs", "HEAD", check=False)
-    commits: list[tuple[str, str]] = []
-    rebasing: list[tuple[str, str]] | None = None  # commits seen since a "returning to" line
-    for line in log.stdout.splitlines():  # newest first
+    commits = []
+    for line in reversed(log.stdout.splitlines()):  # the log is newest first
         commit, _, subject = line.partition("\t")
-        rebase = REBASE_STEP_SUBJECT.match(subject)
-        step, returning = rebase.groups() if rebase else (None, None)
-        if step == "finish" and returning:
-            commits += rebasing or []
-            rebasing = []
-        elif rebasing is not None and step == "start":
-            rebasing = None  # the nearest start: drop what the rebase made
-        elif rebasing is not None and subject.startswith("checkout: moving from "):
-            commits += rebasing  # HEAD was moved away: what followed may not be on the branch
-            rebasing = []
-        elif creates_commit(subject):
-            (commits if rebasing is None else rebasing).append((commit, subject))
-    commits += rebasing or []  # no start line (expired): keep them
-    return commits[::-1]
+        if creates_commit(subject):
+            commits.append((commit, subject))
+    return commits
 
 
 def lost_commits(wt: Path) -> list[str]:
@@ -246,7 +227,8 @@ def lost_commits(wt: Path) -> list[str]:
 
     These are the commits made in the worktree (by commit, cherry-pick, revert, merge, am or
     pull, read from the HEAD reflog) that no branch, tag or remote reaches and whose creation
-    no branch reflog records. Amends and rebases are ignored.
+    no branch reflog records. The lines of amends and rebases are ignored, but a commit made by
+    hand during a rebase counts: keeping a worktree needlessly is better than losing a commit.
     A detached HEAD that is itself on no branch counts too.
     """
     made = committed_in_head_reflog(wt)
