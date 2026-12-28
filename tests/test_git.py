@@ -89,6 +89,9 @@ def test_detached_commit_is_unreachable(repo):
         "merge topic: Merge made by the 'ort' strategy.",
         "pull: Merge made by the 'ort' strategy.",
         "pull --no-rebase /x (y): z main: Merge made by the 'ort' strategy.",
+        "pull --no-rebase . x(pick): Merge made by the 'ort' strategy.",
+        "pull --no-rebase . (pick): Merge made by the 'ort' strategy.",
+        "pull . (start): In-index merge",
     ],
 )
 def test_creates_commit(subject):

@@ -193,6 +193,56 @@ def test_w_never_removes(repo, store):
     assert not store.is_running("a")
 
 
+@pytest.mark.parametrize(
+    "create",
+    [
+        ("branch", "worktrees/a/HEAD", "main"),
+        ("push", ".", "main:refs/heads/HEAD"),
+        ("update-ref", "refs/heads/HEAD", "main"),
+    ],
+)
+def test_detached_commit_is_kept_despite_a_branch_named_like_head(repo, store, caplog, create):
+    ws = start(repo, store)
+    git(ws.path, "switch", "--detach", git(ws.path, "rev-parse", "HEAD"))
+    commit(ws.path, "lost")
+    lost = git(ws.path, "rev-parse", "HEAD")
+    git(ws.path, "switch", "wtsh/a")
+    git(ws.path, *create)
+    assert finish(repo, store, ws, True) == []
+    assert ws.path.exists()
+    assert lost in caplog.text
+
+
+def test_detached_commit_is_kept_despite_a_symbolic_branch_to_head(repo, store, caplog):
+    ws = start(repo, store)
+    git(ws.path, "switch", "--detach", git(ws.path, "rev-parse", "HEAD"))
+    commit(ws.path, "lost")
+    lost = git(ws.path, "rev-parse", "HEAD")
+    # Still detached at exit and without a reflog of its own, the symbolic branch leads to the
+    # HEAD reflog.
+    git(ws.path, "switch", "--detach", "main")
+    git(ws.path, "-c", "core.logAllRefUpdates=false", "symbolic-ref", "refs/heads/alias", "HEAD")
+    assert finish(repo, store, ws, True) == []
+    assert ws.path.exists()
+    assert lost in caplog.text
+
+
+@pytest.mark.parametrize("name", ["x(abort)", "x(pick)", "(pick)"])
+def test_merge_pulled_from_a_parenthesized_branch_is_kept(repo, store, caplog, name):
+    ws = start(repo, store)
+    git(repo, "switch", "-c", name)
+    commit(repo, "theirs")
+    git(repo, "switch", "main")
+    commit(ws.path, "ours")
+    git(ws.path, "switch", "--detach", git(ws.path, "rev-parse", "HEAD"))
+    git(ws.path, "pull", "--no-rebase", "--no-edit", ".", name)
+    lost = git(ws.path, "rev-parse", "HEAD")
+    git(ws.path, "switch", "wtsh/a")
+    assert finish(repo, store, ws, True) == []
+    assert ws.path.exists()
+    assert lost in caplog.text
+
+
 @pytest.mark.parametrize("command", ["switch", "checkout"])
 def test_commit_after_detach_by_branch_name_is_kept(repo, store, caplog, command):
     ws = start(repo, store)

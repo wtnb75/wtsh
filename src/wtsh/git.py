@@ -45,10 +45,12 @@ COMMIT_SUBJECT = re.compile(
     r"(commit( \((?!amend\))[^)]*\))?|cherry-pick|revert|am):|merge |pull[ :]"
 )
 # A rebase step creates no commit of its own to report. `pull --rebase` logs its steps under the
-# pull command line, e.g. `pull -r (pick): msg`, which looks like a pull. Only the first
-# parenthesis counts: a commit message follows it.
+# pull command line, e.g. `pull -r (pick): msg`, which looks like a pull. The command line may
+# itself contain parentheses (branch names, such as `(pick)`), so a subject that ends in the
+# result of a merge is a real pull merge, not a step.
 REBASE_STEP_SUBJECT = re.compile(
-    r"pull\b.*?\((?:start|pick|reword|edit|squash|fixup|continue|merge|skip|finish|abort)\): "
+    r"pull\b.*?\s\((?:start|pick|reword|edit|squash|fixup|continue|merge|skip|finish)\): "
+    r"(?!Merge made by the |In-index merge$)"
 )
 # A fast-forward records a commit that already existed.
 FAST_FORWARD_SUBJECT = re.compile(
@@ -222,6 +224,22 @@ def committed_in_head_reflog(wt: Path) -> list[tuple[str, str]]:
     return commits
 
 
+def branch_reflog_entries(wt: Path) -> list[tuple[str, str]]:
+    """The (commit, reflog subject) pairs of the reflogs of all local branches."""
+    # Full names: git resolves a short one such as `HEAD` or `worktrees/<name>/HEAD` to the
+    # worktree's own HEAD. So does a symbolic ref to HEAD even by its full name, so skip
+    # symbolic refs; a branch one points to is listed itself.
+    refs = git(wt, "for-each-ref", "--format=%(refname) %(symref)", "refs/heads/").stdout
+    # Split on newlines only (ref names may contain other line separators, but no spaces).
+    pairs = (line.partition(" ") for line in refs.split("\n") if line)
+    names = "".join(f"{name}\n" for name, _, symref in pairs if not symref)
+    if not names:
+        return []  # given no revision, `log -g` would read the HEAD reflog
+    out = git(wt, "log", "-g", "--format=%H%x09%gs", "--stdin", stdin=names).stdout
+    entries = (line.partition("\t") for line in out.splitlines())
+    return [(commit, subject) for commit, _, subject in entries]
+
+
 def lost_commits(wt: Path) -> list[str]:
     """Commits that cleaning up the worktree would lose, oldest first.
 
@@ -243,12 +261,9 @@ def lost_commits(wt: Path) -> list[str]:
         # Made on a branch, then amended or reset away: the branch reflog has the same subject.
         # A commit that only arrived there (fast-forward, reset) has another one.
         # Read only now: there may be many branches.
-        args = ("log", "-g", "--format=%H%x09%gs", "--branches")
         on_branches = {
             (commit, subject)
-            for commit, _, subject in (
-                line.partition("\t") for line in git(wt, *args).stdout.splitlines()
-            )
+            for commit, subject in branch_reflog_entries(wt)
             if not FAST_FORWARD_SUBJECT.match(subject)
         }
         made = [entry for entry in made if entry not in on_branches]
