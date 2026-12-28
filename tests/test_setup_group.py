@@ -155,14 +155,18 @@ marks = pathlib.Path(sys.argv[1])
 resumed = False
 
 
-def on_tstp(signum, frame):
+def on_cont(signum, frame):
     global resumed
+    signal.signal(signal.SIGCONT, signal.SIG_DFL)  # stop only once
     time.sleep(0.3)  # like a pager restoring the screen before it stops
     os.kill(os.getpid(), signal.SIGSTOP)
     resumed = True
 
 
-signal.signal(signal.SIGTSTP, on_tstp)
+# Do not rely on Ctrl-Z reaching this process: the SIGCONT that wtsh sends as soon as `sh`
+# stops discards a SIGTSTP that is still pending, so the handler might never run.
+signal.signal(signal.SIGTSTP, signal.SIG_IGN)
+signal.signal(signal.SIGCONT, on_cont)
 (marks / "running").touch()
 while not resumed:
     time.sleep(0.05)
