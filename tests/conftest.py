@@ -117,7 +117,6 @@ def make_detached_and_return(path: Path, how: str, tmp_path: Path) -> str:
     else:
         commit(path, "g")
     git(path, "switch", branch)
-    # Detach by hash: `switch --detach <branch>` is recorded like a switch to the branch.
     git(path, "switch", "--detach", git(path, "rev-parse", "base"))
 
     if how in ("merge-conflict", "cherry-pick-conflict"):

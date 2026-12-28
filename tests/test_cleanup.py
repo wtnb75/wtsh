@@ -1,3 +1,5 @@
+import subprocess
+
 import pytest
 from conftest import DETACHED_OPERATIONS, commit, git, make_detached_and_return
 
@@ -188,3 +190,79 @@ def test_w_never_removes(repo, store):
     finish(repo, store, ws)
     assert ws.path.exists()
     assert not store.is_running("a")
+
+
+@pytest.mark.parametrize("command", ["switch", "checkout"])
+def test_commit_after_detach_by_branch_name_is_kept(repo, store, caplog, command):
+    ws = start(repo, store)
+    git(ws.path, command, "--detach", "main")
+    commit(ws.path, "lost")
+    lost = git(ws.path, "rev-parse", "HEAD")
+    git(ws.path, "switch", "wtsh/a")
+    assert finish(repo, store, ws, True) == []
+    assert ws.path.exists()
+    assert branch_exists(repo, "wtsh/a")
+    assert lost in caplog.text
+
+
+def test_reset_on_branch_is_cleaned_up(repo, store, caplog):
+    ws = start(repo, store)
+    commit(ws.path, "work")
+    git(ws.path, "reset", "--hard", "main")
+    finish(repo, store, ws)
+    assert not ws.path.exists()
+    assert "detached" not in caplog.text
+
+
+@pytest.mark.parametrize("command", [("rebase",), ("pull", "--rebase", ".")])
+def test_conflict_commit_in_branch_rebase_is_cleaned_up(repo, store, caplog, command):
+    ws = start(repo, store)
+    # The conflict is on the first of two commits, so the resolved commit is never a branch tip.
+    (ws.path / "f").write_text("ours")
+    git(ws.path, "add", "f")
+    git(ws.path, "commit", "-m", "ours")
+    # Its message must not be taken for the start of the rebase.
+    commit(ws.path, "second (start): x")
+    commit(repo, "f")
+    with pytest.raises(subprocess.CalledProcessError):
+        git(ws.path, *command, "main")
+    (ws.path / "f").write_text("resolved")
+    git(ws.path, "add", "f")
+    git(ws.path, "commit", "-m", "resolved")
+    resolved = git(ws.path, "rev-parse", "HEAD")
+    git(ws.path, "-c", "core.editor=true", "rebase", "--continue")
+    git(ws.path, "reset", "--hard", "main")
+    assert not git(repo, "for-each-ref", "--contains", resolved)
+    assert resolved not in git(repo, "log", "-g", "--format=%H", "wtsh/a")
+    finish(repo, store, ws)
+    assert not ws.path.exists()
+    assert "detached" not in caplog.text
+
+
+def test_commit_detached_by_hash_is_kept_after_rebase(repo, store, caplog):
+    ws = start(repo, store)
+    git(ws.path, "switch", "--detach", git(ws.path, "rev-parse", "HEAD"))
+    commit(ws.path, "lost")
+    lost = git(ws.path, "rev-parse", "HEAD")
+    commit(repo, "upstream")
+    git(ws.path, "rebase", "main")
+    assert git(ws.path, "rev-parse", "HEAD") != lost
+    git(ws.path, "switch", "wtsh/a")
+    assert finish(repo, store, ws, True) == []
+    assert ws.path.exists()
+    assert lost in caplog.text
+
+
+def test_detached_commit_survives_a_later_branch_rebase(repo, store, caplog):
+    ws = start(repo, store)
+    commit(ws.path, "work")
+    git(ws.path, "switch", "--detach", git(ws.path, "rev-parse", "HEAD"))
+    commit(repo, "upstream")
+    git(ws.path, "rebase", "main")
+    commit(ws.path, "lost")
+    lost = git(ws.path, "rev-parse", "HEAD")
+    git(ws.path, "switch", "wtsh/a")
+    git(ws.path, "rebase", "main")
+    assert finish(repo, store, ws, True) == []
+    assert ws.path.exists()
+    assert lost in caplog.text
