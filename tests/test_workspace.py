@@ -273,6 +273,7 @@ def test_new_b_branch_differing_only_in_case_is_rejected(repo, store):
 
 def _track_link(repo, outside, entry=".wtsh"):
     outside.mkdir()
+    (repo / entry).parent.mkdir(exist_ok=True)
     (repo / entry).symlink_to(outside)
     git(repo, "add", "-f", entry)
     git(repo, "commit", "-m", "link")
@@ -341,3 +342,43 @@ def test_untracked_wtsh_link_is_allowed(repo, tmp_path, tracked_below):
     result = wtsh(repo, "run", "-n", "a", "--", "pwd", "-P")
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == str(outside / "a")
+
+
+@pytest.mark.parametrize("args", [("-n", "a"), ("-b", "a")])
+def test_tracked_link_at_the_worktree_path_is_refused(repo, tmp_path, args):
+    outside = tmp_path / "outside"
+    _track_link(repo, outside, ".wtsh/a")
+    _assert_refused(repo, outside, *args)
+
+
+def test_tracked_link_at_the_worktree_path_is_refused_on_resume(repo, store, tmp_path):
+    ws = run(repo, store, name="a")
+    done(ws)
+    git(repo, "worktree", "remove", str(ws.path))
+    outside = tmp_path / "outside"
+    _track_link(repo, outside, ".wtsh/a")
+    _assert_refused(repo, outside, "-n", "a")
+    assert store.load("a").branch == "wtsh/a"
+
+
+def test_tracked_link_at_the_worktree_path_differing_in_case_is_refused(repo, tmp_path):
+    outside = tmp_path / "outside"
+    _track_link(repo, outside, ".wtsh/evil")
+    if not (repo / ".wtsh" / "EVIL").is_symlink():
+        pytest.skip("case-sensitive filesystem")
+    _assert_refused(repo, outside, "-n", "EVIL")
+
+
+def test_untracked_link_at_the_worktree_path_is_allowed(repo, tmp_path):
+    # An unrelated tracked link whose directory became a file must not get in the way.
+    (repo / "d").mkdir()
+    _track_link(repo, tmp_path / "unrelated", "d/l")
+    shutil.rmtree(repo / "d")
+    (repo / "d").write_text("now a file\n")
+    outside = tmp_path.resolve() / "outside"
+    outside.mkdir()
+    (repo / ".wtsh").mkdir()
+    (repo / ".wtsh" / "a").symlink_to(outside)
+    result = wtsh(repo, "run", "-n", "a", "--", "pwd", "-P")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == str(outside)

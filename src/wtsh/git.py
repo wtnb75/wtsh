@@ -112,17 +112,18 @@ def discover(cwd: Path) -> Repo:
 
 
 def is_tracked_symlink(root: Path, link: Path) -> bool:
-    """Whether the symlink `link`, directly under `root`, is one that the index tracks."""
+    """Whether the symlink `link`, somewhere under `root`, is one that the index tracks."""
     target = link.lstat()
+    depth = len(link.relative_to(root).parts)
     for entry in git(root, "ls-files", "-s", "-z").stdout.split("\0"):
         meta, _, name = entry.partition("\t")
-        if not meta.startswith("120000 ") or "/" in name:
+        if not meta.startswith("120000 ") or name.count("/") != depth - 1:
             continue
         # Compare the files, not the names: the filesystem may ignore case (`.WTSH`).
         try:
             if os.path.samestat((root / name).lstat(), target):
                 return True
-        except FileNotFoundError:
+        except OSError:  # gone, or a parent directory is now a file or a link loop
             continue
     return False
 
