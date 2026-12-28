@@ -44,9 +44,17 @@ IN_PROGRESS_MARKERS = (
 COMMIT_SUBJECT = re.compile(
     r"(commit( \((?!amend\))[^)]*\))?|cherry-pick|revert|am):|merge |pull[ :]"
 )
-# `pull --rebase` logs its rebase steps under the pull command line, e.g. `pull -r (pick): msg`.
-PULL_REBASE_SUBJECT = re.compile(
-    r"pull .*?\((start|pick|reword|edit|squash|fixup|continue|merge|skip|finish)\): "
+# A rebase step creates no commit of its own to report. `pull --rebase` logs its steps under the
+# pull command line, e.g. `pull -r (pick): msg`, which looks like a pull. The command line may
+# itself contain parentheses (branch names, such as `(pick)`), so a subject that ends in the
+# result of a merge is a real pull merge, not a step.
+REBASE_STEP_SUBJECT = re.compile(
+    r"pull\b.*?\s\((?:start|pick|reword|edit|squash|fixup|continue|merge|skip|finish)\): "
+    r"(?!Merge made by the |In-index merge$)"
+)
+# A fast-forward records a commit that already existed.
+FAST_FORWARD_SUBJECT = re.compile(
+    r"(?:(?:merge|pull)\b.*: Fast-forward|cherry-pick: fast-forward)$"
 )
 
 
@@ -71,7 +79,9 @@ def without_git_local_vars(env: Mapping[str, str]) -> dict[str, str]:
     return {k: v for k, v in env.items() if k not in GIT_LOCAL_VARS}
 
 
-def git(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+def git(
+    cwd: Path, *args: str, check: bool = True, stdin: str | None = None
+) -> subprocess.CompletedProcess[str]:
     env = without_git_local_vars(os.environ)
     env["LC_ALL"] = "C"
     log.debug("git %s (in %s)", " ".join(args), cwd)
@@ -83,6 +93,7 @@ def git(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedProces
             capture_output=True,
             text=True,
             errors="surrogateescape",
+            input=stdin,
         )
     except OSError as e:
         raise WtshError(f"cannot run git: {e}") from e
@@ -200,33 +211,64 @@ def has_unreachable_commits(wt: Path) -> bool:
 
 def creates_commit(subject: str) -> bool:
     """Whether a HEAD reflog subject records an operation that creates a commit."""
-    return bool(COMMIT_SUBJECT.match(subject)) and not PULL_REBASE_SUBJECT.match(subject)
+    return bool(COMMIT_SUBJECT.match(subject)) and not REBASE_STEP_SUBJECT.match(subject)
+
+
+def committed_in_head_reflog(wt: Path) -> list[tuple[str, str]]:
+    """The (commit, reflog subject) pairs that the HEAD reflog records as created, oldest first."""
+    log = git(wt, "reflog", "show", "--format=%H%x09%gs", "HEAD", check=False)
+    commits = []
+    for line in reversed(log.stdout.splitlines()):  # the log is newest first
+        commit, _, subject = line.partition("\t")
+        if creates_commit(subject):
+            commits.append((commit, subject))
+    return commits
+
+
+def branch_reflog_entries(wt: Path) -> list[tuple[str, str]]:
+    """The (commit, reflog subject) pairs of the reflogs of all local branches."""
+    # Full names: git resolves a short one such as `HEAD` or `worktrees/<name>/HEAD` to the
+    # worktree's own HEAD. So does a symbolic ref to HEAD even by its full name, so skip
+    # symbolic refs; a branch one points to is listed itself.
+    refs = git(wt, "for-each-ref", "--format=%(refname) %(symref)", "refs/heads/").stdout
+    # Split on newlines only (ref names may contain other line separators, but no spaces).
+    pairs = (line.partition(" ") for line in refs.split("\n") if line)
+    names = "".join(f"{name}\n" for name, _, symref in pairs if not symref)
+    if not names:
+        return []  # given no revision, `log -g` would read the HEAD reflog
+    out = git(wt, "log", "-g", "--format=%H%x09%gs", "--stdin", stdin=names).stdout
+    entries = (line.partition("\t") for line in out.splitlines())
+    return [(commit, subject) for commit, _, subject in entries]
 
 
 def lost_commits(wt: Path) -> list[str]:
     """Commits that cleaning up the worktree would lose, oldest first.
 
-    These are the commits made while HEAD was detached (by commit, cherry-pick, revert, merge,
-    am or pull, read from the HEAD reflog) that no branch, tag or remote reaches. Amends and
-    rebases are ignored.
+    These are the commits made in the worktree (by commit, cherry-pick, revert, merge, am or
+    pull, read from the HEAD reflog) that no branch, tag or remote reaches and whose creation
+    no branch reflog records. The lines of amends and rebases are ignored, but a commit made by
+    hand during a rebase counts: keeping a worktree needlessly is better than losing a commit.
     A detached HEAD that is itself on no branch counts too.
     """
-    log = git(wt, "reflog", "show", "--format=%H%x09%gs", "HEAD", check=False)
-    detached = False  # a worktree starts on its branch
-    commits: list[str] = []
-    for line in reversed(log.stdout.splitlines()):
-        commit, _, subject = line.partition("\t")
-        if subject.startswith("checkout: moving from "):
-            target = subject.rpartition(" to ")[2]
-            detached = not branch_exists(wt, target)
-        elif detached and creates_commit(subject) and commit not in commits:
-            commits.append(commit)
-    lost = []
-    for commit in commits:
-        if git(wt, "cat-file", "-e", f"{commit}^{{commit}}", check=False).returncode != 0:
-            continue
-        if _output(wt, "rev-list", "-n", "1", commit, "--not", "--branches", "--tags", "--remotes"):
-            lost.append(commit)
+    made = committed_in_head_reflog(wt)
+    if made:
+        # One call for all of them. It also lists unreachable ancestors, so filter by `made`.
+        args = ("rev-list", "--ignore-missing", "--stdin")
+        refs = ("--not", "--branches", "--tags", "--remotes")
+        hashes = "\n".join(commit for commit, _ in made)
+        unreachable = set(git(wt, *args, *refs, stdin=hashes).stdout.split())
+        made = [(commit, subject) for commit, subject in made if commit in unreachable]
+    if made:
+        # Made on a branch, then amended or reset away: the branch reflog has the same subject.
+        # A commit that only arrived there (fast-forward, reset) has another one.
+        # Read only now: there may be many branches.
+        on_branches = {
+            (commit, subject)
+            for commit, subject in branch_reflog_entries(wt)
+            if not FAST_FORWARD_SUBJECT.match(subject)
+        }
+        made = [entry for entry in made if entry not in on_branches]
+    lost = list(dict.fromkeys(commit for commit, _ in made))
     if not lost and current_branch(wt) is None and has_unreachable_commits(wt):
         lost.append(_output(wt, "rev-parse", "HEAD"))
     return lost
