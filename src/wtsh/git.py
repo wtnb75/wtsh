@@ -47,11 +47,15 @@ COMMIT_SUBJECT = re.compile(
 # The step that a rebase line records. Only the first parenthesis counts: a commit message
 # follows it. `pull --rebase` logs its steps under the pull command line, e.g.
 # `pull -r (pick): msg`. A rebase of a branch (by `rebase` or `pull --rebase`) goes from `start` to
-# `finish` or `abort` "returning to" the branch. Rebases of a detached HEAD never return to one.
+# `finish` "returning to" the branch. Rebases of a detached HEAD never return to one.
 REBASE_STEP_SUBJECT = re.compile(
     r"(?:rebase|pull)\b.*?"
     r"\((start|pick|reword|edit|squash|fixup|continue|merge|skip|finish|abort)\): "
     r"(returning to refs/heads/)?"
+)
+# A fast-forward records a commit that already existed.
+FAST_FORWARD_SUBJECT = re.compile(
+    r"(?:(?:merge|pull)\b.*: Fast-forward|cherry-pick: fast-forward)$"
 )
 
 
@@ -210,48 +214,63 @@ def creates_commit(subject: str) -> bool:
     return bool(COMMIT_SUBJECT.match(subject)) and not REBASE_STEP_SUBJECT.match(subject)
 
 
-def committed_in_head_reflog(wt: Path) -> list[str]:
-    """Commits that the HEAD reflog records as created, oldest first.
+def committed_in_head_reflog(wt: Path) -> list[tuple[str, str]]:
+    """The (commit, reflog subject) pairs that the HEAD reflog records as created, oldest first.
 
     Commits made while a branch was being rebased are left out: they are part of that branch.
+    Those made after an explicit checkout during the rebase, or in an aborted one, are not.
     """
     log = git(wt, "reflog", "show", "--format=%H%x09%gs", "HEAD", check=False)
-    commits: list[str] = []
-    rebasing: list[str] | None = None  # commits seen since a "returning to" line
+    commits: list[tuple[str, str]] = []
+    rebasing: list[tuple[str, str]] | None = None  # commits seen since a "returning to" line
     for line in log.stdout.splitlines():  # newest first
         commit, _, subject = line.partition("\t")
         rebase = REBASE_STEP_SUBJECT.match(subject)
         step, returning = rebase.groups() if rebase else (None, None)
-        if step in ("finish", "abort") and returning:
+        if step == "finish" and returning:
             commits += rebasing or []
             rebasing = []
         elif rebasing is not None and step == "start":
             rebasing = None  # the nearest start: drop what the rebase made
+        elif rebasing is not None and subject.startswith("checkout: moving from "):
+            commits += rebasing  # HEAD was moved away: what followed may not be on the branch
+            rebasing = []
         elif creates_commit(subject):
-            (commits if rebasing is None else rebasing).append(commit)
+            (commits if rebasing is None else rebasing).append((commit, subject))
     commits += rebasing or []  # no start line (expired): keep them
-    return list(dict.fromkeys(reversed(commits)))
+    return commits[::-1]
 
 
 def lost_commits(wt: Path) -> list[str]:
     """Commits that cleaning up the worktree would lose, oldest first.
 
     These are the commits made in the worktree (by commit, cherry-pick, revert, merge, am or
-    pull, read from the HEAD reflog) that no branch, tag or remote reaches and that are in no
-    branch reflog. Amends and rebases are ignored.
+    pull, read from the HEAD reflog) that no branch, tag or remote reaches and whose creation
+    no branch reflog records. Amends and rebases are ignored.
     A detached HEAD that is itself on no branch counts too.
     """
-    lost = committed_in_head_reflog(wt)
-    if lost:
-        # One call for all of them. It also lists unreachable ancestors, so filter by `lost`.
+    made = committed_in_head_reflog(wt)
+    if made:
+        # One call for all of them. It also lists unreachable ancestors, so filter by `made`.
         args = ("rev-list", "--ignore-missing", "--stdin")
         refs = ("--not", "--branches", "--tags", "--remotes")
-        unreachable = set(git(wt, *args, *refs, stdin="\n".join(lost)).stdout.split())
-        lost = [commit for commit in lost if commit in unreachable]
-    if lost:
-        # Amended or reset away on a branch. Read only now: there may be many branches.
-        on_branches = set(_output(wt, "log", "-g", "--format=%H", "--branches").split())
-        lost = [commit for commit in lost if commit not in on_branches]
+        hashes = "\n".join(commit for commit, _ in made)
+        unreachable = set(git(wt, *args, *refs, stdin=hashes).stdout.split())
+        made = [(commit, subject) for commit, subject in made if commit in unreachable]
+    if made:
+        # Made on a branch, then amended or reset away: the branch reflog has the same subject.
+        # A commit that only arrived there (fast-forward, reset) has another one.
+        # Read only now: there may be many branches.
+        args = ("log", "-g", "--format=%H%x09%gs", "--branches")
+        on_branches = {
+            (commit, subject)
+            for commit, _, subject in (
+                line.partition("\t") for line in git(wt, *args).stdout.splitlines()
+            )
+            if not FAST_FORWARD_SUBJECT.match(subject)
+        }
+        made = [entry for entry in made if entry not in on_branches]
+    lost = list(dict.fromkeys(commit for commit, _ in made))
     if not lost and current_branch(wt) is None and has_unreachable_commits(wt):
         lost.append(_output(wt, "rev-parse", "HEAD"))
     return lost

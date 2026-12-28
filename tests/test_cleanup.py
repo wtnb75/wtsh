@@ -1,4 +1,5 @@
 import subprocess
+import sys
 
 import pytest
 from conftest import DETACHED_OPERATIONS, commit, git, make_detached_and_return
@@ -263,6 +264,63 @@ def test_detached_commit_survives_a_later_branch_rebase(repo, store, caplog):
     lost = git(ws.path, "rev-parse", "HEAD")
     git(ws.path, "switch", "wtsh/a")
     git(ws.path, "rebase", "main")
+    assert finish(repo, store, ws, True) == []
+    assert ws.path.exists()
+    assert lost in caplog.text
+
+
+@pytest.mark.parametrize("end", ["abort", "continue"])
+def test_commit_after_detach_during_rebase_is_kept(repo, store, caplog, tmp_path, end):
+    ws = start(repo, store)
+    commit(ws.path, "a1")
+    commit(ws.path, "a2")
+    commit(repo, "upstream")
+    editor = tmp_path / "editor.py"
+    editor.write_text(
+        "import pathlib, sys\n"
+        "p = pathlib.Path(sys.argv[1])\n"
+        "p.write_text(p.read_text().replace('pick', 'edit', 1))\n"
+    )
+    git(ws.path, "-c", f"sequence.editor={sys.executable} {editor}", "rebase", "-i", "main")
+    stop = git(ws.path, "rev-parse", "HEAD")
+    git(ws.path, "checkout", "--detach", git(repo, "rev-parse", "main"))
+    commit(ws.path, "lost")
+    lost = git(ws.path, "rev-parse", "HEAD")
+    git(ws.path, "checkout", "--detach", stop)
+    git(ws.path, "rebase", f"--{end}")
+    assert finish(repo, store, ws, True) == []
+    assert ws.path.exists()
+    assert lost in caplog.text
+
+
+def test_commit_discarded_by_rebase_abort_is_kept(repo, store, caplog):
+    ws = start(repo, store)
+    (ws.path / "f").write_text("ours")
+    git(ws.path, "add", "f")
+    git(ws.path, "commit", "-m", "ours")
+    commit(repo, "f")
+    git(ws.path, "switch", "--detach", git(ws.path, "rev-parse", "HEAD"))
+    with pytest.raises(subprocess.CalledProcessError):
+        git(ws.path, "rebase", "main", "wtsh/a")
+    (ws.path / "f").write_text("resolved")
+    git(ws.path, "add", "f")
+    git(ws.path, "commit", "-m", "resolved")
+    lost = git(ws.path, "rev-parse", "HEAD")
+    git(ws.path, "rebase", "--abort")
+    assert finish(repo, store, ws, True) == []
+    assert ws.path.exists()
+    assert lost in caplog.text
+
+
+@pytest.mark.parametrize("how", [("merge", "--ff-only"), ("reset", "--hard")])
+def test_detached_commit_reset_away_from_branch_is_kept(repo, store, caplog, how):
+    ws = start(repo, store)
+    git(ws.path, "switch", "--detach", git(ws.path, "rev-parse", "HEAD"))
+    commit(ws.path, "lost")
+    lost = git(ws.path, "rev-parse", "HEAD")
+    git(ws.path, "switch", "wtsh/a")
+    git(ws.path, *how, lost)
+    git(ws.path, "reset", "--hard", "main")
     assert finish(repo, store, ws, True) == []
     assert ws.path.exists()
     assert lost in caplog.text
