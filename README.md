@@ -61,6 +61,22 @@ shell = ["sh"]
 wtsh does not inject rc files: every shell does that differently, and it would easily break
 the order in which your own configuration is loaded.
 
+## Copy or install?
+
+A new worktree has only the tracked files. Use `.worktreeinclude` (or `copy`) for ignored
+files that you cannot recreate, and `setup` in `.wtsh.toml` for what a command can rebuild.
+
+| Case | Recommendation |
+|---|---|
+| `.env`, local settings | `.worktreeinclude` |
+| Python `.venv` | `setup = ["uv sync"]`; do not copy or symlink it |
+| `node_modules` with pnpm | `setup = ["pnpm install"]` |
+| `node_modules` with npm or yarn, slow to install | `.worktreeinclude`, plus the install command in `setup` |
+
+A copied or symlinked `.venv` still holds paths to the original one, so the worktree can
+import the original source instead of its own. Copies are copy-on-write clones on macOS
+where the filesystem supports it, and regular copies elsewhere.
+
 ## More
 
 The details are in the [wiki](https://github.com/wtnb75/wtsh/wiki): the commands and their
