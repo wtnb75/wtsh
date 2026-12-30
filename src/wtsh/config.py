@@ -198,6 +198,18 @@ class _DirectoryCloner:
     def covers(self, relative: Path) -> bool:
         return any(p in self._cloned for p in (relative, *relative.parents[:-1]))
 
+    def covers_match(self, relative: Path) -> bool:
+        """Like `covers`, for a `copy` match, which may go through a symlink.
+
+        A clone keeps a symlink as a link, so what is behind it was not copied.
+        """
+        for path in (relative, *relative.parents[:-1]):
+            if path in self._cloned:
+                return True
+            if path != relative and (self._src / path).is_symlink():
+                return False
+        return False
+
     def clone(self, relative: Path, included: frozenset[Path] | None = None) -> bool:
         if sys.platform != "darwin" or relative in self._failed:
             return False
@@ -305,7 +317,7 @@ def copy_files(src: Path, dst: Path, config: Config) -> None:
         included_files = _included_files(src)
         cloner = _DirectoryCloner(src, dst, excluded)
         for path in paths:
-            if not cloner.covers(path.relative_to(src)):
+            if not cloner.covers_match(path.relative_to(src)):
                 _copy(src, dst, path, cloner, excluded)
         included = frozenset(path.relative_to(src) for path in included_files)
         for path in included_files:

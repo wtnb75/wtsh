@@ -138,6 +138,28 @@ def test_copy_clones_a_directory_with_empty_directories(repo, tmp_path, clone):
     assert (dst / "d/empty").is_dir()
 
 
+def test_copies_through_a_symlink_in_a_cloned_directory(repo, tmp_path, clone):
+    _write(repo, "d/a", "e/f")
+    (repo / "d/link").symlink_to("../e")
+    dst = tmp_path / "dst"
+    (dst / "e").mkdir(parents=True)
+    copy_files(repo, dst, Config(copy=("d", "d/*/f")))
+    assert _cloned(clone, repo) == ["d"]
+    assert os.readlink(dst / "d/link") == "../e"
+    assert (dst / "e/f").read_text() == "e/f"
+
+
+def test_refuses_to_copy_through_an_outside_symlink_in_a_cloned_directory(repo, tmp_path, clone):
+    _write(repo, "d/a")
+    _write(tmp_path, "outside/f")
+    (repo / "d/link").symlink_to(tmp_path / "outside")
+    dst = tmp_path / "dst"
+    dst.mkdir()
+    with pytest.raises(WtshError, match="refusing to copy outside"):
+        copy_files(repo, dst, Config(copy=("d", "d/*/f")))
+    assert _cloned(clone, repo) == ["d"]
+
+
 def _existing(repo, dst):
     (dst / "d/bad").mkdir(parents=True)
     (dst / "d/bad/a").write_text("old")
