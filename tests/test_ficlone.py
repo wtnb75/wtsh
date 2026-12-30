@@ -270,6 +270,21 @@ def test_copy2_failure_removes_the_target(dirs, monkeypatch):
     assert not (dst / "a.txt").exists()
 
 
+def test_copy2_failure_after_creating_the_target_removes_it(dirs, monkeypatch):
+    """`fchmod` or `close` failing must not leave the empty target behind."""
+    src, dst = dirs
+    _source(src, mode=0o644)
+    _force_copy2(monkeypatch)
+
+    def failing_fchmod(fd, mode):
+        raise OSError(errno.EIO, os.strerror(errno.EIO))
+
+    monkeypatch.setattr("wtsh.config.os.fchmod", failing_fchmod)
+    with pytest.raises(WtshError):
+        copy_files(src, dst, Config(copy=("a.txt",)))
+    assert not (dst / "a.txt").exists()
+
+
 def test_copy2_succeeds_under_a_restrictive_umask(dirs, monkeypatch):
     src, dst = dirs
     path = _source(src, mode=0o640)

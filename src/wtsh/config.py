@@ -202,16 +202,16 @@ def _clone_file(src: Path, dst: Path) -> bool:
 def _copy_with_copy2(src: Path, dst: Path) -> None:
     """Copy a file with `copy2`, keeping a regular target private until its mode is copied."""
     created = False
-    if stat.S_ISREG(src.lstat().st_mode):
-        # Exclusive, so that only a file made here is ever removed.
-        fd = os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        try:
-            # umask may remove the owner's write access, which `copy2` needs.
-            os.fchmod(fd, 0o600)
-        finally:
-            os.close(fd)
-        created = True
     try:
+        if stat.S_ISREG(src.lstat().st_mode):
+            # Exclusive, so that only a file made here is ever removed.
+            fd = os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            created = True
+            try:
+                # umask may remove the owner's write access, which `copy2` needs.
+                os.fchmod(fd, 0o600)
+            finally:
+                os.close(fd)
         shutil.copy2(src, dst, follow_symlinks=False)
     except BaseException:
         if created:
