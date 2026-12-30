@@ -75,7 +75,8 @@ files that you cannot recreate, and `setup` in `.wtsh.toml` for what a command c
 
 A copied or symlinked `.venv` still holds paths to the original one, so the worktree can
 import the original source instead of its own. Copies are copy-on-write clones on macOS
-where the filesystem supports it, and regular copies elsewhere.
+and Linux where the filesystem supports it (on Linux, btrfs or XFS for example), and
+regular copies elsewhere.
 
 ## More
 

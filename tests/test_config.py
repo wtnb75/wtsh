@@ -250,7 +250,7 @@ def test_clone_file_is_off_on_other_platforms(tmp_path, monkeypatch):
     def fail(name):
         raise AssertionError("libc must not be loaded on other platforms")
 
-    monkeypatch.setattr("wtsh.config.sys.platform", "linux")
+    monkeypatch.setattr("wtsh.config.sys.platform", "freebsd14")
     monkeypatch.setattr("wtsh.config.ctypes.CDLL", fail)
     assert _clone_file(src, dst) is False
 
