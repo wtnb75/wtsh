@@ -5,7 +5,7 @@ import signal
 import subprocess
 
 import pytest
-from conftest import WTSH, run_on_pty, wait_for, wtsh
+from conftest import LOOP_SECONDS, WTSH, kill_pidfile, run_on_pty, wait_for, wtsh
 
 from wtsh.git import discover
 from wtsh.state import Store
@@ -14,7 +14,10 @@ WAITING = "INFO wtsh.workspace: waiting for a to be set up"
 
 
 def until_exists(path) -> str:
-    return f"while [ ! -e '{path}' ]; do sleep 0.05; done"
+    return (
+        f"n=0; while [ ! -e '{path}' ] && [ $n -lt {LOOP_SECONDS * 20} ]; do "
+        f"sleep 0.05; n=$((n+1)); done"
+    )
 
 
 @pytest.fixture
@@ -44,6 +47,7 @@ def start(repo, tmp_path):
         if process.poll() is None:
             os.killpg(process.pid, signal.SIGKILL)
         process.communicate()
+    kill_pidfile(tmp_path / "setup.pid")
 
 
 def slow_setup(repo, tmp_path, then="echo ready > marker"):
@@ -71,7 +75,8 @@ def test_second_run_waits_for_the_setup(repo, tmp_path, start):
 def test_waiting_run_starts_over_when_the_setup_fails(repo, tmp_path, start):
     failed = tmp_path / "failed"
     script = (
-        f"echo x >> '{tmp_path}/setups'; [ -e '{failed}' ] && exit 0; "
+        f"echo $$ > '{tmp_path}/setup.pid'; echo x >> '{tmp_path}/setups'; "
+        f"[ -e '{failed}' ] && exit 0; "
         f"touch '{tmp_path}/started'; {until_exists(tmp_path / 'go')}; "
         f"touch '{failed}' partial; exit 1"
     )
