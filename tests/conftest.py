@@ -1,3 +1,4 @@
+import contextlib
 import os
 import pty
 import select
@@ -10,6 +11,31 @@ from pathlib import Path
 import pytest
 
 WTSH = [sys.executable, "-m", "wtsh"]
+LOOP_SECONDS = 120  # upper bound for wait loops in tests
+
+
+def kill_pidfile(pidfile: Path) -> None:
+    """SIGKILL the process group recorded in `pidfile`; missing, empty or stale files are fine."""
+    try:
+        text = pidfile.read_text().strip()
+    except FileNotFoundError:
+        return
+    if not text:
+        return
+    try:
+        os.killpg(int(text), signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+@contextlib.contextmanager
+def cleanup_processes(*pidfiles: Path):
+    """Kill the process groups in `pidfiles` on exit, even when the body raises."""
+    try:
+        yield
+    finally:
+        for pidfile in pidfiles:
+            kill_pidfile(pidfile)
 
 
 def git(cwd: Path, *args: str) -> str:
