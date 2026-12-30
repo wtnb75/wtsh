@@ -1,6 +1,7 @@
 """Preparation of a new worktree: `.wtsh.toml`, file copies and setup commands."""
 
 import ctypes
+import fcntl
 import logging
 import os
 import shutil
@@ -28,6 +29,9 @@ _NEVER_COPIED = {".git", ".wtsh"}
 _GRACE_SECONDS = 3.0
 _RESEND_SECONDS = 2.0
 _RESEND_INTERVAL = 0.1
+# Used when `fcntl.FICLONE` is missing, as on Python 3.11. Where an architecture
+# numbers it differently, the ioctl fails and the file is copied.
+_FICLONE = 0x40049409
 
 
 @dataclass(frozen=True)
@@ -150,13 +154,41 @@ class _Exclusions:
 _clonefile_fn = None
 
 
-def _clone_file(src: Path, dst: Path) -> bool:
-    """Clone a file, or a directory with everything in it, with macOS `clonefile(2)`.
+def _ficlone(src: Path, dst: Path) -> bool:
+    """Clone a regular file with the Linux `FICLONE` ioctl, as `copy2` would copy it."""
+    # Opening a FIFO would block; `copy2` reports a special file as an error instead.
+    if not stat.S_ISREG(src.lstat().st_mode):
+        return False
+    with open(src, "rb") as source:
+        # Exclusive, so that only a file made here is ever removed.
+        # Private until `copystat`: the source may not be readable by others.
+        fd = os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        cloned = False
+        try:
+            fcntl.ioctl(fd, getattr(fcntl, "FICLONE", _FICLONE), source.fileno())
+            cloned = True
+        except OSError:
+            pass  # not supported here, another filesystem, and so on
+        finally:
+            os.close(fd)
+            if not cloned:
+                dst.unlink()
+    if cloned:
+        # FICLONE clones the content only.
+        shutil.copystat(src, dst)
+    return cloned
 
+
+def _clone_file(src: Path, dst: Path) -> bool:
+    """Clone a file with macOS `clonefile(2)` or the Linux `FICLONE` ioctl.
+
+    On macOS, `src` may also be a directory, cloned with everything in it.
     Return False when the platform or the filesystem cannot clone, so the
     caller falls back to copying file by file. symlinks are never passed here.
     """
     global _clonefile_fn
+    if sys.platform == "linux":
+        return _ficlone(src, dst)
     if sys.platform != "darwin":
         return False
     if _clonefile_fn is None:
