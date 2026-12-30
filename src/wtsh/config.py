@@ -5,6 +5,7 @@ import logging
 import os
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import time
@@ -150,10 +151,10 @@ _clonefile_fn = None
 
 
 def _clone_file(src: Path, dst: Path) -> bool:
-    """Clone a file with macOS `clonefile(2)`.
+    """Clone a file, or a directory with everything in it, with macOS `clonefile(2)`.
 
     Return False when the platform or the filesystem cannot clone, so the
-    caller falls back to `shutil.copy2`. symlinks are never passed here.
+    caller falls back to copying file by file. symlinks are never passed here.
     """
     global _clonefile_fn
     if sys.platform != "darwin":
@@ -166,25 +167,130 @@ def _clone_file(src: Path, dst: Path) -> bool:
     return _clonefile_fn(os.fsencode(src), os.fsencode(dst), 0) == 0
 
 
-def _copy(src: Path, dst: Path, path: Path, excluded: _Exclusions | None) -> None:
-    relative = path.relative_to(src)
+def _unwanted(relative: Path, excluded: _Exclusions | None) -> bool:
     if _NEVER_COPIED.intersection(relative.parts):
-        return
-    if excluded is not None and relative in excluded:
+        return True
+    return excluded is not None and relative in excluded
+
+
+def _refuse_outside(src: Path, dst: Path, relative: Path) -> None:
+    for root in (src, dst):
+        if not (root / relative).parent.resolve().is_relative_to(root.resolve()):
+            raise WtshError(f"refusing to copy outside the repository: {relative}")
+
+
+class _DirectoryCloner:
+    """Clones a directory with one `clonefile` call when all of it is to be copied.
+
+    `included` is the set of files listed by `.worktreeinclude`, or None when copying
+    a `copy` match, where every file is wanted.
+    """
+
+    def __init__(self, src: Path, dst: Path, excluded: _Exclusions | None) -> None:
+        self._src = src
+        self._dst = dst
+        self._excluded = excluded
+        self._checked: dict[tuple[Path, bool], bool] = {}
+        self._cloned: set[Path] = set()
+        self._failed: set[Path] = set()
+        self._restricted: set[Path] = set()  # directories without all of u+rwx
+
+    def covers(self, relative: Path) -> bool:
+        return any(p in self._cloned for p in (relative, *relative.parents[:-1]))
+
+    def clone(self, relative: Path, included: frozenset[Path] | None = None) -> bool:
+        if sys.platform != "darwin" or relative in self._failed:
+            return False
+        path, target = self._src / relative, self._dst / relative
+        if os.path.lexists(target) or not self._clonable(relative, included):
+            return False
+        _refuse_outside(self._src, self._dst, relative)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            cloned = _clone_file(path, target)
+        finally:
+            # Also after Ctrl-C, or the rollback could not remove the worktree.
+            self._make_writable(relative)
+        if cloned:
+            self._cloned.add(relative)
+            log.debug("copied %s", relative)
+        else:
+            self._failed.add(relative)
+        return cloned
+
+    def _clonable(self, relative: Path, included: frozenset[Path] | None) -> bool:
+        key = (relative, included is None)
+        if key not in self._checked:
+            self._checked[key] = self._check(relative, included)
+        return self._checked[key]
+
+    def _check(self, relative: Path, included: frozenset[Path] | None) -> bool:
+        """Whether copying file by file would copy all that is in the directory."""
+        if _unwanted(relative, self._excluded):
+            return False
+        path = self._src / relative
+        try:
+            info = path.lstat()
+            # A clone would keep these flags, and the worktree could not be removed.
+            locked = getattr(info, "st_flags", 0) & (stat.UF_IMMUTABLE | stat.UF_APPEND)
+            if not stat.S_ISDIR(info.st_mode) or locked:
+                return False
+            with os.scandir(path) as entries:
+                children = list(entries)
+            # Only a `copy` without exclusions copies empty directories.
+            if not children and (included is not None or self._excluded is not None):
+                return False
+            for entry in children:
+                child = relative / entry.name
+                if entry.is_dir(follow_symlinks=False):
+                    # Leave a mount point, another filesystem, to the file by file copy.
+                    if entry.stat(follow_symlinks=False).st_dev != info.st_dev:
+                        return False
+                    if not self._clonable(child, included):
+                        return False
+                elif (
+                    # A clone keeps a symlink as a link, but special files are not copied.
+                    not (entry.is_symlink() or entry.is_file(follow_symlinks=False))
+                    or _unwanted(child, self._excluded)
+                    or (included is not None and child not in included)
+                ):
+                    return False
+        except OSError:
+            return False  # copying file by file decides what to do about it
+        if info.st_mode & stat.S_IRWXU != stat.S_IRWXU:
+            self._restricted.add(relative)
+        return True
+
+    def _make_writable(self, cloned: Path) -> None:
+        """A clone keeps the modes, and a read-only directory cannot be emptied."""
+        for relative in sorted(self._restricted):  # parents first
+            if relative.is_relative_to(cloned):
+                target = self._dst / relative
+                try:
+                    target.chmod(stat.S_IMODE(target.lstat().st_mode) | stat.S_IRWXU)
+                except FileNotFoundError:
+                    pass  # not cloned
+
+
+def _copy(
+    src: Path, dst: Path, path: Path, cloner: _DirectoryCloner, excluded: _Exclusions | None
+) -> None:
+    relative = path.relative_to(src)
+    if _unwanted(relative, excluded):
         return
     target = dst / relative
-    for root, child in ((src, path), (dst, target)):
-        if not child.parent.resolve().is_relative_to(root.resolve()):
-            raise WtshError(f"refusing to copy outside the repository: {relative}")
+    _refuse_outside(src, dst, relative)
     if path.is_dir() and not path.is_symlink():
         if target.is_symlink() or (target.exists() and not target.is_dir()):
+            return
+        if cloner.clone(relative):
             return
         # With exclusions, a directory appears only as the parent of a copied file,
         # so that an excluded one is not left behind empty.
         if excluded is None:
             target.mkdir(parents=True, exist_ok=True)
         for child in sorted(path.iterdir()):
-            _copy(src, dst, child, excluded)
+            _copy(src, dst, child, cloner, excluded)
     elif not (target.exists() or target.is_symlink()):
         target.parent.mkdir(parents=True, exist_ok=True)
         if path.is_symlink() or not _clone_file(path, target):
@@ -196,8 +302,19 @@ def copy_files(src: Path, dst: Path, config: Config) -> None:
     paths = [match for pattern in config.copy for match in sorted(src.glob(pattern))]
     try:
         excluded = _Exclusions(src, config.exclude) if config.exclude else None
-        for path in paths + _included_files(src):
-            _copy(src, dst, path, excluded)
+        included_files = _included_files(src)
+        cloner = _DirectoryCloner(src, dst, excluded)
+        for path in paths:
+            if not cloner.covers(path.relative_to(src)):
+                _copy(src, dst, path, cloner, excluded)
+        included = frozenset(path.relative_to(src) for path in included_files)
+        for path in included_files:
+            relative = path.relative_to(src)
+            if cloner.covers(relative):
+                continue
+            # The highest directory that can be cloned, from the top down.
+            if not any(cloner.clone(d, included) for d in reversed(relative.parents[:-1])):
+                _copy(src, dst, path, cloner, excluded)
     except OSError as e:
         raise WtshError(f"copy failed: {e}") from e
 
