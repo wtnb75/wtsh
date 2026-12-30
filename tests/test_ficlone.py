@@ -159,6 +159,8 @@ def test_fifo_is_not_opened_for_ficlone(dirs, linux, monkeypatch):
     def unexpected_open(*args, **kwargs):
         raise AssertionError("a FIFO must not be opened: it could block forever")
 
+    # The source is opened with the builtin `open`, the target with `os.open`.
+    monkeypatch.setattr("wtsh.config.open", unexpected_open, raising=False)
     monkeypatch.setattr("wtsh.config.os.open", unexpected_open)
     monkeypatch.setattr("wtsh.config.fcntl.ioctl", _Ioctl())
     with pytest.raises(WtshError, match="named pipe"):
