@@ -3,6 +3,7 @@
 import errno
 import fcntl
 import os
+import shutil
 import stat
 import sys
 
@@ -166,6 +167,134 @@ def test_fifo_is_not_opened_for_ficlone(dirs, linux, monkeypatch):
     with pytest.raises(WtshError, match="named pipe"):
         copy_files(src, dst, Config(copy=("fifo",)))
     assert not (dst / "fifo").exists()
+
+
+def _force_copy2(monkeypatch):
+    monkeypatch.setattr("wtsh.config._clone_file", lambda src, dst: False)
+
+
+@pytest.mark.parametrize("mode", [0o600, 0o644])
+def test_copy2_target_is_private_until_the_mode_is_copied(dirs, monkeypatch, mode):
+    """Or the content could be read before `copystat` restricts the copy."""
+    src, dst = dirs
+    _source(src, mode=mode)
+    _force_copy2(monkeypatch)
+    modes = []
+    real_copystat = shutil.copystat
+
+    def copystat(source, target, *args, **kwargs):
+        modes.append(stat.S_IMODE(os.stat(target).st_mode))
+        return real_copystat(source, target, *args, **kwargs)
+
+    monkeypatch.setattr("wtsh.config.shutil.copystat", copystat)
+    previous = os.umask(0o022)
+    try:
+        copy_files(src, dst, Config(copy=("a.txt",)))
+    finally:
+        os.umask(previous)
+    assert modes, "copy2 must call copystat"
+    assert all(m & 0o077 == 0 for m in modes), modes
+
+
+def test_copy2_copies_mode_mtime_and_xattrs(dirs, monkeypatch):
+    src, dst = dirs
+    path = _source(src, mode=0o644)
+    xattr = hasattr(os, "setxattr")
+    if xattr:
+        try:
+            os.setxattr(path, "user.wtsh", b"value")
+        except OSError:
+            xattr = False
+    _force_copy2(monkeypatch)
+    copy_files(src, dst, Config(copy=("a.txt",)))
+    _assert_same(dst / "a.txt", path, mode=0o644)
+    if xattr:
+        assert os.getxattr(dst / "a.txt", "user.wtsh") == b"value"
+
+
+def test_copy2_keeps_an_existing_file(dirs, monkeypatch):
+    src, dst = dirs
+    _source(src, mode=0o644)
+    _force_copy2(monkeypatch)
+    (dst / "a.txt").write_text("old")
+    copy_files(src, dst, Config(copy=("a.txt",)))
+    assert (dst / "a.txt").read_text() == "old"
+
+
+def test_copy2_keeps_an_existing_symlink(dirs, monkeypatch, tmp_path):
+    src, dst = dirs
+    _source(src, mode=0o644)
+    _force_copy2(monkeypatch)
+    outside = tmp_path / "outside"
+    outside.write_text("keep")
+    (dst / "a.txt").symlink_to(outside)
+    copy_files(src, dst, Config(copy=("a.txt",)))
+    assert (dst / "a.txt").is_symlink()
+    assert os.readlink(dst / "a.txt") == str(outside)
+    assert outside.read_text() == "keep"
+
+
+def test_copy2_copies_a_symlink_as_a_symlink(dirs, monkeypatch):
+    src, dst = dirs
+    (src / "target").write_text("x")
+    (src / "link").symlink_to("target")
+    _force_copy2(monkeypatch)
+    copy_files(src, dst, Config(copy=("link",)))
+    assert (dst / "link").is_symlink()
+    assert os.readlink(dst / "link") == "target"
+
+
+def test_copy2_fails_on_a_fifo_and_leaves_nothing(dirs, monkeypatch):
+    src, dst = dirs
+    os.mkfifo(src / "fifo")
+    _force_copy2(monkeypatch)
+    with pytest.raises(WtshError, match="named pipe"):
+        copy_files(src, dst, Config(copy=("fifo",)))
+    assert not (dst / "fifo").exists()
+    assert not (dst / "fifo").is_symlink()
+
+
+def test_copy2_failure_removes_the_target(dirs, monkeypatch):
+    src, dst = dirs
+    _source(src, mode=0o644)
+    _force_copy2(monkeypatch)
+
+    def failing_copyfile(source, target, *args, **kwargs):
+        assert target == dst / "a.txt"
+        assert (dst / "a.txt").exists()
+        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+    monkeypatch.setattr("wtsh.config.shutil.copyfile", failing_copyfile)
+    with pytest.raises(WtshError):
+        copy_files(src, dst, Config(copy=("a.txt",)))
+    assert not (dst / "a.txt").exists()
+
+
+def test_copy2_failure_after_creating_the_target_removes_it(dirs, monkeypatch):
+    """`fchmod` or `close` failing must not leave the empty target behind."""
+    src, dst = dirs
+    _source(src, mode=0o644)
+    _force_copy2(monkeypatch)
+
+    def failing_fchmod(fd, mode):
+        raise OSError(errno.EIO, os.strerror(errno.EIO))
+
+    monkeypatch.setattr("wtsh.config.os.fchmod", failing_fchmod)
+    with pytest.raises(WtshError):
+        copy_files(src, dst, Config(copy=("a.txt",)))
+    assert not (dst / "a.txt").exists()
+
+
+def test_copy2_succeeds_under_a_restrictive_umask(dirs, monkeypatch):
+    src, dst = dirs
+    path = _source(src, mode=0o640)
+    _force_copy2(monkeypatch)
+    previous = os.umask(0o277)
+    try:
+        copy_files(src, dst, Config(copy=("a.txt",)))
+    finally:
+        os.umask(previous)
+    _assert_same(dst / "a.txt", path, mode=0o640)
 
 
 def _supports_ficlone(directory):

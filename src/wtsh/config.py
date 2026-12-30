@@ -199,6 +199,26 @@ def _clone_file(src: Path, dst: Path) -> bool:
     return _clonefile_fn(os.fsencode(src), os.fsencode(dst), 0) == 0
 
 
+def _copy_with_copy2(src: Path, dst: Path) -> None:
+    """Copy a file with `copy2`, keeping a regular target private until its mode is copied."""
+    created = False
+    try:
+        if stat.S_ISREG(src.lstat().st_mode):
+            # Exclusive, so that only a file made here is ever removed.
+            fd = os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            created = True
+            try:
+                # umask may remove the owner's write access, which `copy2` needs.
+                os.fchmod(fd, 0o600)
+            finally:
+                os.close(fd)
+        shutil.copy2(src, dst, follow_symlinks=False)
+    except BaseException:
+        if created:
+            dst.unlink(missing_ok=True)
+        raise
+
+
 def _unwanted(relative: Path, excluded: _Exclusions | None) -> bool:
     if _NEVER_COPIED.intersection(relative.parts):
         return True
@@ -338,7 +358,7 @@ def _copy(
     elif not (target.exists() or target.is_symlink()):
         target.parent.mkdir(parents=True, exist_ok=True)
         if path.is_symlink() or not _clone_file(path, target):
-            shutil.copy2(path, target, follow_symlinks=False)
+            _copy_with_copy2(path, target)
         log.debug("copied %s", relative)
 
 
